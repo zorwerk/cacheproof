@@ -1,0 +1,49 @@
+{
+  "name": "cacheproof",
+  "version": "0.2.0",
+  "description": "Find the byte that killed your prompt cache — and what it cost.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zorwerk/cacheproof.git"
+  },
+  "homepage": "https://github.com/zorwerk/cacheproof#readme",
+  "bugs": {
+    "url": "https://github.com/zorwerk/cacheproof/issues"
+  },
+  "author": "Naveen Parashar",
+  "dependencies": {},
+  "license": "MIT",
+  "type": "commonjs",
+  "bin": {
+    "cacheproof": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "rates",
+    "samples",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && chmod +x dist/cli.js",
+    "test": "node test/run.js",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "keywords": [
+    "prompt-cache",
+    "llm",
+    "anthropic",
+    "openai",
+    "cost",
+    "linter",
+    "ci"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "^5.9.3"
+  }
+}
