@@ -26,8 +26,9 @@ import {
 } from "./ingest";
 import { PriceInput, RateError, computePrice, loadRates, resolveRate } from "./price";
 import { ReportContext, renderHuman, renderJson } from "./report";
+import { createGatewayServer } from "./gateway/proxy";
 
-export const VERSION = "0.1.2";
+export const VERSION = "0.2.0";
 
 interface Parsed {
   command: string;
@@ -43,6 +44,8 @@ const VALUE_FLAGS = new Set([
   "--calls",
   "--tokens-prefix",
   "--tokens-total",
+  "--port",
+  "--upstream",
 ]);
 
 // Boolean flags consume nothing. Listed separately so `--json=true` stays accepted while an
@@ -353,6 +356,33 @@ function main(argv: string[]): number {
   }
   if (parsed.command === "rules") {
     process.stdout.write(explainRules());
+    return 0;
+  }
+
+  if (parsed.command === "gateway") {
+    const portFlag = parsed.flags.get("--port");
+    const port = typeof portFlag === "string" ? parseInt(portFlag, 10) : 8320;
+    if (isNaN(port) || port <= 0 || port > 65535) {
+      process.stderr.write("cacheproof: --port must be a valid port number (1-65535)\n");
+      return 2;
+    }
+    const upstreamFlag = parsed.flags.get("--upstream");
+    const upstreamUrl = typeof upstreamFlag === "string" ? upstreamFlag : "https://api.openai.com";
+    const providerFlag = parsed.flags.get("--provider");
+    const targetProvider = typeof providerFlag === "string" ? providerFlag : "openai";
+
+    const server = createGatewayServer({
+      port,
+      upstreamUrl,
+      targetProvider,
+    });
+
+    server.listen(port, "127.0.0.1", () => {
+      process.stdout.write(
+        `[cacheproof-gateway] v0.2.0 listening on http://127.0.0.1:${port} -> ${upstreamUrl} (${targetProvider})\n`
+      );
+    });
+
     return 0;
   }
 

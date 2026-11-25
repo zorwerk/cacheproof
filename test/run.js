@@ -660,7 +660,30 @@ if (headline) {
   );
 }
 
-// F2: a consumer that closes the pipe first (`| true`, `head -n 0`, `grep -q`) used to kill the run
+// ------------------------------------------------------------ gateway v0.2
+section("gateway v0.2");
+const gatewayTest = execFileSync(process.execPath, [path.join(ROOT, "test", "gateway.test.js")], {
+  encoding: "utf8",
+  stdio: ["ignore", "pipe", "pipe"],
+});
+check("gateway test suite passes (all 9 unit & integration tests)", !/✖ failing/.test(gatewayTest));
+check("gateway test suite reports 0 fails", /fail 0/.test(gatewayTest));
+
+// CLI gateway command execution test: invoking with invalid port exits 2 with diagnostic
+let gwBadPort = null;
+try {
+  execFileSync(process.execPath, [CLI, "gateway", "--port", "99999"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+} catch (e) {
+  gwBadPort = e;
+}
+check("gateway CLI with invalid port exits 2", gwBadPort && gwBadPort.status === 2, `got ${gwBadPort ? gwBadPort.status : 0}`);
+check("gateway CLI with invalid port prints error", gwBadPort && /--port must be a valid port number/.test(gwBadPort.stderr));
+
+
+
 // with an unhandled EPIPE stack trace. Destroy the child's stdout immediately and assert a clean 0.
 const epipeProbe = `
 const { spawn } = require("child_process");

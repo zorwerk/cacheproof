@@ -1,6 +1,6 @@
 {
   "name": "cacheproof",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Find the byte that killed your prompt cache — and what it cost.",
   "repository": {
     "type": "git",
@@ -22,13 +22,14 @@
     "rates",
     "samples",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && chmod +x dist/cli.js",
     "test": "node test/run.js",
     "prepublishOnly": "npm run build && npm test"
   },
