@@ -44,11 +44,23 @@ That transcript is the real output of the command above, run against the two fil
 
 ## Install
 
-Published on npm as `cacheproof@0.2.0`. One command, no clone:
+Published on npm as `cacheproof@0.2.0` — <https://www.npmjs.com/package/cacheproof/v/0.2.0>. One command, no clone:
 
 ```bash
 npx cacheproof check a.json b.json     # one-shot, nothing installed globally
 ```
+
+Verify that what you install is the artifact that was audited — the registry must serve these exact bytes:
+
+```
+$ npm view cacheproof@0.2.0 dist.integrity
+sha512-ZEVV/Q9MJejvbVOrumm4x+/XmkQ6ZU04FHiW75a31O5MdFbNYnrOEIKoyNXHS6q9LbGBEADOQR1+E6PUZTd86A==
+
+$ npm pack cacheproof@0.2.0 --pack-destination /tmp && sha256sum /tmp/cacheproof-0.2.0.tgz
+5964c4de2b5471e49c444f6dc3394fa2e8a6083e609b7575b32fb5e48d0a8c3f  /tmp/cacheproof-0.2.0.tgz   # 31,388 B
+```
+
+A mismatch means you are not running the release this README describes.
 
 Install it if you want it on your PATH or as a project dependency:
 
