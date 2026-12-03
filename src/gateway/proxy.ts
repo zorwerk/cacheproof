@@ -10,6 +10,7 @@
 
 import * as http from "node:http";
 import * as https from "node:https";
+import { resolveUpstreamUrl } from "./target-url";
 import { URL } from "node:url";
 import { MemoryLruCache, CacheEntry } from "./lru";
 import { deriveGatewayKey } from "./canonicalize";
@@ -104,7 +105,7 @@ export function createGatewayServer(options: GatewayOptions): http.Server {
       }
 
       // 2. Cache Miss: Proxy to Upstream
-      const targetUrl = new URL(req.url || "/", upstreamBase);
+      const targetUrl = resolveUpstreamUrl(upstreamBase, req.url);
       const isHttps = targetUrl.protocol === "https:";
       const requestFn = isHttps ? https.request : http.request;
 

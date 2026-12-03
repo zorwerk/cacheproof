@@ -497,3 +497,71 @@ describe("Gateway savings telemetry — no invented numbers", () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// Upstream path join (card t_72f8c63a). `new URL(req.url, base)` resolves a
+// leading-slash path against the ORIGIN, so any base carrying a path silently
+// lost it and the vendor edge answered 405. Every adopter shape is covered:
+// a bare host, the OpenAI SDK's own /v1 base, a deep sub-path, and Azure's
+// deployment path with a query string.
+// ---------------------------------------------------------------------------
+describe("Upstream path join — a base path is never discarded", () => {
+  const httpMod = require("node:http");
+
+  const cases = [
+    { label: "bare host",              upstream: "",                          client: "/v1/chat/completions",                                        expect: "/v1/chat/completions" },
+    { label: "openai sdk /v1/",        upstream: "/v1/",                      client: "/chat/completions",                                           expect: "/v1/chat/completions" },
+    { label: "openai sdk /v1",         upstream: "/v1",                       client: "/chat/completions",                                           expect: "/v1/chat/completions" },
+    { label: "zen/go/v1/",             upstream: "/zen/go/v1/",               client: "/chat/completions",                                           expect: "/zen/go/v1/chat/completions" },
+    { label: "azure deployment",       upstream: "/openai/deployments/gpt-5/", client: "/chat/completions?api-version=2024-10-21",                    expect: "/openai/deployments/gpt-5/chat/completions?api-version=2024-10-21" },
+    { label: "deep sub-path",          upstream: "/a/b/c/",                   client: "/d/e",                                                        expect: "/a/b/c/d/e" },
+    { label: "client already carries the base", upstream: "/zen/go/v1/",      client: "/zen/go/v1/chat/completions",                                 expect: "/zen/go/v1/chat/completions" },
+  ];
+
+  function startUpstream() {
+    return new Promise((resolve) => {
+      const seen = [];
+      const s = httpMod.createServer((req, res) => {
+        seen.push(req.url);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id: "x", choices: [],
+          usage: { prompt_tokens: 5, completion_tokens: 1 } }));
+      });
+      s.listen(0, "127.0.0.1", () => resolve({ s, seen }));
+    });
+  }
+
+  function post(port, path) {
+    return new Promise((resolve, reject) => {
+      const body = Buffer.from(JSON.stringify({
+        model: "m", temperature: 0, messages: [{ role: "user", content: "x" }] }));
+      const req = httpMod.request({ host: "127.0.0.1", port, path, method: "POST",
+        headers: { "content-type": "application/json", "content-length": body.length } },
+        (res) => { res.resume(); res.on("end", resolve); });
+      req.on("error", reject);
+      req.setTimeout(5000, () => reject(new Error("timed out")));
+      req.write(body); req.end();
+    });
+  }
+
+  for (const c of cases) {
+    it(`keeps the base path — ${c.label}`, async () => {
+      const { s, seen } = await startUpstream();
+      const gw = createGatewayServer({
+        upstreamUrl: `http://127.0.0.1:${s.address().port}${c.upstream}`,
+      });
+      await new Promise((r) => gw.listen(0, "127.0.0.1", r));
+      try {
+        await post(gw.address().port, c.client);
+        await new Promise((r) => setTimeout(r, 100));
+        assert.strictEqual(
+          seen[0], c.expect,
+          `upstream received "${seen[0]}" but the base path says "${c.expect}"`
+        );
+      } finally {
+        if (typeof gw.closeAllConnections === "function") gw.closeAllConnections();
+        gw.close(); s.close();
+      }
+    });
+  }
+});

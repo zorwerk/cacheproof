@@ -3,6 +3,7 @@ import https from "node:https";
 import crypto from "node:crypto";
 import { URL } from "node:url";
 import { ProviderUsage, applyHitSavingsHeaders, extractUsage } from "./usage";
+import { resolveUpstreamUrl } from "./target-url";
 
 export interface CacheEntry {
   contentType: string;
@@ -156,7 +157,7 @@ export function createGateway(options: GatewayOptions) {
       }
 
       // Proxy Pass-through to upstream
-      const upstreamUrl = new URL(req.url || "/", options.defaultUpstream);
+      const upstreamUrl = resolveUpstreamUrl(new URL(options.defaultUpstream), req.url);
       const transport = upstreamUrl.protocol === "https:" ? https : http;
 
       const proxyReq = transport.request(
