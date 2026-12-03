@@ -695,6 +695,36 @@ section("the extrapolated figure names its scope");
     doc ? `${doc.prefill.hit_cost_usd} vs ${(doc.price.hit_cost_usd * 1000).toFixed(6)}` : "absent");
   check("the raw --calls input is still reported", doc && doc.calls === 1000,
     doc ? String(doc.calls) : "absent");
+
+  // --calls is documented on BOTH commands, so both must print something. A
+  // documented flag that produces no output is the same defect as a gate that
+  // cannot gate: the tool looks like it honoured the request.
+  const priceArgs = ["price", "--tokens-prefix", "2000", "--tokens-total", "2437",
+    "--provider", "deepseek", "--model", "deepseek-flash"];
+
+  const pricePlain = run(priceArgs);
+  const priceCalled = run([...priceArgs, "--calls", "100"]);
+  check("price --calls changes the output at all", priceCalled.stdout !== pricePlain.stdout,
+    "identical output with and without the flag");
+  check("price --calls prints the scoped noun", /prefill cost at 100 calls/.test(priceCalled.stdout),
+    priceCalled.stdout.split("\n").filter((l) => l.includes("calls")).join(" | ") || "no line");
+  check("price --calls states the omission", /output tokens are not included/.test(priceCalled.stdout),
+    "no omission line");
+  check("price without --calls prints no extrapolation", !/prefill cost at/.test(pricePlain.stdout),
+    pricePlain.stdout.split("\n").find((l) => l.includes("prefill")) || "none");
+
+  const priceJson = JSON.parse(run([...priceArgs, "--calls", "100", "--json"]).stdout);
+  check("price --json carries the prefill block", priceJson.prefill && priceJson.prefill.calls === 100,
+    priceJson.prefill ? String(priceJson.prefill.calls) : "absent");
+  check("price --json says output is not included", priceJson.prefill && priceJson.prefill.includes_output_tokens === false,
+    priceJson.prefill ? String(priceJson.prefill.includes_output_tokens) : "absent");
+  check("price and check agree on the scoped vocabulary",
+    priceJson.prefill && Object.keys(priceJson.prefill).sort().join(",") ===
+      ["calls", "hit_cost_usd", "includes_output_tokens", "miss_cost_usd", "scope"].sort().join(","),
+    priceJson.prefill ? Object.keys(priceJson.prefill).join(",") : "absent");
+  check("price --json arithmetic ties the block to the per-call cost",
+    Math.abs(priceJson.prefill.hit_cost_usd - priceJson.hitCost * 100) < 1e-9,
+    `${priceJson.prefill.hit_cost_usd} vs ${priceJson.hitCost * 100}`);
 }
 
 section("model id resolution");

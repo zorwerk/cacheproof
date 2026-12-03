@@ -8,9 +8,41 @@ import { Provider } from "./ingest";
  * priced, so the figure is prefill only; saying so is the difference between a
  * scoped number and a number that gets quoted as monthly spend.
  */
-const OMIT_LINE =
+export const OMIT_LINE =
   "  output tokens are not included — a captured request carries no completion, " +
   "so any output figure would rest on an assumption we did not measure";
+
+export interface PrefillScope {
+  calls: number;
+  hit_cost_usd: number;
+  miss_cost_usd: number;
+  includes_output_tokens: false;
+  scope: string;
+}
+
+/**
+ * The scoped prefill block, built in one place. `check` and `price` emit
+ * different documents — one describes a comparison, the other a calculation —
+ * but a figure that names its boundary must be named the same way in both, or
+ * the reader learns the vocabulary twice and trusts it once.
+ */
+export function prefillScope(calls: number, hitCost: number, missCost: number): PrefillScope {
+  return {
+    calls,
+    hit_cost_usd: hitCost * calls,
+    miss_cost_usd: missCost * calls,
+    includes_output_tokens: false,
+    scope: "prefill only — a captured request carries no completion, so output cost is not computed",
+  };
+}
+
+/** The human line, so both commands print the same noun and the same omission. */
+export function prefillLine(calls: number, hitCost: number, missCost: number): string {
+  return (
+    `  prefill cost at ${calls} calls: ${formatUsd(hitCost * calls)} with the cache vs ` +
+    `${formatUsd(missCost * calls)} without`
+  );
+}
 
 export interface ReportContext {
   version: string;
@@ -126,11 +158,8 @@ export function renderHuman(ctx: ReportContext): string {
       // and output is usually the larger half of one. Name the scope, then say what
       // is missing — a figure that names its boundary is worth more than one that
       // quietly absorbs an assumption.
-      lines.push(
-        `  prefill cost at ${ctx.calls} calls: ${formatUsd(p.hitCost * ctx.calls)} with the cache vs ` +
-          `${formatUsd(p.missCost * ctx.calls)} without`,
-      );
-      lines.push(`${OMIT_LINE}`);
+      lines.push(prefillLine(ctx.calls, p.hitCost, p.missCost));
+      lines.push(OMIT_LINE);
     }
   } else {
     lines.push(
@@ -146,7 +175,7 @@ export function renderHuman(ctx: ReportContext): string {
           `${formatUsd(p.hitCost * ctx.calls)} ` +
           `(burning ${formatUsd((p.missCost - p.hitCost) * ctx.calls)})`,
       );
-      lines.push(`${OMIT_LINE}`);
+      lines.push(OMIT_LINE);
     }
   }
   lines.push("");
@@ -197,13 +226,7 @@ export function renderJson(ctx: ReportContext): string {
         token_estimate: "canonical_bytes/4 — cacheproof ships no tokeniser",
       },
       calls: ctx.calls,
-      prefill: {
-        calls: ctx.calls,
-        hit_cost_usd: ctx.price.hitCost * ctx.calls,
-        miss_cost_usd: ctx.price.missCost * ctx.calls,
-        includes_output_tokens: false,
-        scope: "prefill only — a captured request carries no completion, so output cost is not computed",
-      },
+      prefill: prefillScope(ctx.calls, ctx.price.hitCost, ctx.price.missCost),
       gate: { max_miss_multiple: ctx.maxMissMultiple, exit: ctx.exitCode },
       clean: ctx.clean,
       notes: ctx.notes,

@@ -35,7 +35,14 @@ import {
   isInCachedRegion,
 } from "./ingest";
 import { PriceInput, RateError, computePrice, loadRates, resolveRate } from "./price";
-import { ReportContext, renderHuman, renderJson } from "./report";
+import {
+  OMIT_LINE,
+  ReportContext,
+  prefillLine,
+  prefillScope,
+  renderHuman,
+  renderJson,
+} from "./report";
 import { createGatewayServer } from "./gateway/proxy";
 
 export const VERSION = "0.2.0";
@@ -477,6 +484,11 @@ function main(argv: string[]): number {
               model_requested: options.model ?? null,
               model_version: resolved.rate.model_version ?? null,
               ...price,
+              calls,
+              // Same scoped block `check` emits, from the same builder: this
+              // document is a calculation rather than a comparison, but a figure
+              // that names its boundary must be named identically in both.
+              prefill: prefillScope(calls, price.hitCost, price.missCost),
             },
             null,
             2,
@@ -490,7 +502,11 @@ function main(argv: string[]): number {
               : "") +
             `\n\n` +
             `prefix ${price.prefixTokens} tok · tail ${price.tailTokens} tok · total ${price.totalTokens} tok\n` +
-            `miss ${price.missCost.toFixed(8)} USD · hit ${price.hitCost.toFixed(8)} USD · ${price.multiple.toFixed(4)}x\n`,
+            `miss ${price.missCost.toFixed(8)} USD · hit ${price.hitCost.toFixed(8)} USD · ${price.multiple.toFixed(4)}x\n` +
+            // --calls is documented on this command, so it must actually print
+            // something: a flag that is advertised and then silent is the same
+            // defect as a gate that fails to gate.
+            (calls > 1 ? `${prefillLine(calls, price.hitCost, price.missCost)}\n${OMIT_LINE}\n` : ""),
         );
       }
       return 0;
