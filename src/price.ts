@@ -17,7 +17,6 @@ export interface ModelRate {
   input_per_mtok: number;
   cache_write_per_mtok: number;
   cache_read_per_mtok: number;
-  cache_write_multiplier?: number;
   /** Vendor version string this row was read from, e.g. "DeepSeek-V4.1-Flash-1017". */
   model_version?: string;
   /** Other ids this row answers to. Declared in the data, never guessed. */

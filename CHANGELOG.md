@@ -2,6 +2,12 @@
 
 All notable changes to `cacheproof` will be documented in this file.
 
+## Unreleased
+
+### Changed
+- **Rate table:** removed the unused `cache_read_multiplier` and `cache_write_multiplier` fields from the schema (`ModelRate`) and data (`rates/rates.json`), along with the obsolete `inferred_fields: ["cache_write_multiplier"]` entries on the five OpenAI rows whose 30m write rates are published columns.
+- **README:** pointed Install at the unversioned npm package page and named `0.3.0` as the current release, updated the example version-requirement marker to `verified=0.3.0` (`not-exit2`), and refreshed the headline transcript to the live output.
+
 ## 0.3.0 — 2026-12-03
 
 ### Not in this release

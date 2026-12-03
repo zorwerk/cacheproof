@@ -13,19 +13,17 @@ Offline. Zero runtime dependencies. No API key, no network, no telemetry, no pro
 
 > **Version requirement — read this before copying an example.** These examples name **2026 model ids**
 > (`claude-sonnet-5-5`, `gpt-6.1-sol`, `deepseek-v4.1-flash`) from the rate table dated **2026-12-03**.
-> They need a release that ships that table. On the published **`cacheproof@0.2.0`** — whose table is
-> dated `2026-11` and knows only `claude-3-5-sonnet`, `claude-3-5-haiku`, `gpt-4o`, `deepseek-v2.5` and
-> `deepseek-v3` — every example below **exits 2** with `model "…" is not in the rate table`. That is the
-> tool refusing a model it cannot price, not a broken command. Verified against `cacheproof@0.2.0` on
-> **2026-12-03**; `npm test` re-runs these examples against whatever tarball is published and fails if the
-> behaviour stops matching this paragraph.
+> `cacheproof@0.2.0` is **deprecated** and its table predates these model ids (running them on `0.2.0`
+> exits 2 with `model "…" is not in the rate table`); **`cacheproof@0.3.0`** and later price them.
+> Verified against `cacheproof@0.3.0` on **2026-12-03** (`not-exit2` — the headline check fires with
+> exit 1 as intended); `npm test` re-runs these examples against the published tarball and fails if
+> behaviour diverges.
 >
-> <!-- cacheproof-examples: min=0.3.0 verified=0.2.0 date=2026-12-03 expect-on-verified=exit2 -->
+> <!-- cacheproof-examples: min=0.3.0 verified=0.3.0 date=2026-12-03 expect-on-verified=not-exit2 -->
 
 ```
 $ cacheproof check samples/008.json samples/009.json --calls 18420 --model claude-sonnet-5-5
-
-cacheproof 0.2.0 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
+cacheproof 0.3.0 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
 provider anthropic · model claude-sonnet-5-5 · breakpoint system[0]
 
 request A  916 B canonical (~229 tokens, estimated)
@@ -44,7 +42,8 @@ verdict: BROKEN PREFIX — rule volatile-above-breakpoint (high)
 
 cost per request as measured (prefix broken): $0.00057  (prefix ~181 tok of ~229 tok)
   with a live prefix it would be $0.00011 — 5.02x less
-  at 18420 calls: $10.55 vs $2.10 (burning $8.44)
+  prefill cost at 18420 calls: $10.55 vs $2.10 (burning $8.44)
+  output tokens are not included — a captured request carries no completion, so any output figure would rest on an assumption we did not measure
 
 note: token counts are estimated as canonical bytes / 4; cacheproof ships no tokeniser
 gate: --max-miss-multiple 1.00 → exit 1
@@ -55,7 +54,7 @@ That transcript is the real output of the command above, run against the two fil
 
 ## Install
 
-Published on npm as `cacheproof@0.2.0` — <https://www.npmjs.com/package/cacheproof/v/0.2.0>. One command, no clone:
+Published on npm at <https://www.npmjs.com/package/cacheproof> — **`0.3.0` is the current release**. One command, no clone:
 
 ```bash
 npx cacheproof check a.json b.json --model claude-sonnet-5-5     # one-shot, nothing installed globally
@@ -64,11 +63,12 @@ npx cacheproof check a.json b.json --model claude-sonnet-5-5     # one-shot, not
 Verify that what you install is the artifact that was audited — the registry must serve these exact bytes:
 
 ```
-$ npm view cacheproof@0.2.0 dist.integrity
-sha512-ZEVV/Q9MJejvbVOrumm4x+/XmkQ6ZU04FHiW75a31O5MdFbNYnrOEIKoyNXHS6q9LbGBEADOQR1+E6PUZTd86A==
+$ npm view cacheproof@0.3.0 dist.shasum dist.integrity
+371c431be3987153a7f3784f43ec2377cd9de877
+sha512-xzKyMGHWXqfwBs8W7nx2c5UfT4QeKNRTRlZGoFVutPKlySuOhxzyGKtB8Mqy+jT3KRaojaYB62qJ81RutVgKMQ==
 
-$ npm pack cacheproof@0.2.0 --pack-destination /tmp && sha256sum /tmp/cacheproof-0.2.0.tgz
-5964c4de2b5471e49c444f6dc3394fa2e8a6083e609b7575b32fb5e48d0a8c3f  /tmp/cacheproof-0.2.0.tgz   # 31,388 B
+$ npm pack cacheproof@0.3.0 --pack-destination /tmp && sha256sum /tmp/cacheproof-0.3.0.tgz
+bd6fc2d6a04d1f3d55be1f48b2dc6571a0ef50f837831af417e3661f244e2761  /tmp/cacheproof-0.3.0.tgz   # 45,779 B
 ```
 
 A mismatch means you are not running the release this README describes.
@@ -338,7 +338,7 @@ Pin the source instead when you want bytes that cannot move with a dist-tag:
 - name: build cacheproof
   run: |
     git clone https://github.com/zorwerk/cacheproof.git tools/cacheproof
-    cd tools/cacheproof && git checkout v0.2.0 && npm ci && npm run build
+    cd tools/cacheproof && git checkout v0.3.0 && npm ci && npm run build
 
 - name: prompt cache did not regress
   run: |

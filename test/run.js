@@ -828,9 +828,9 @@ section("rate provenance is a rule the data can fail");
   // while its read multiplier is arithmetic.
   const PRINTED = {
     anthropic: ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok", "output_per_mtok",
-      "cache_write_multiplier", "cache_write_1h_per_mtok", "cache_write_1h_multiplier"],
+      "cache_write_1h_per_mtok", "cache_write_1h_multiplier"],
     openai: ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok", "cache_write_12h_per_mtok", "output_per_mtok"],
-    deepseek: ["input_per_mtok", "cache_write_per_mtok", "cache_write_multiplier", "cache_read_per_mtok", "output_per_mtok",
+    deepseek: ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok", "output_per_mtok",
       "offpeak_input_per_mtok", "offpeak_cache_read_per_mtok", "offpeak_output_per_mtok"],
   };
   const PRICE_FIELD = /_per_mtok$|_multiplier$/;
@@ -924,7 +924,7 @@ section("rate provenance is a rule the data can fail");
     probe({
       provenance: "verified", note: "INFERRED (cache_write_per_mtok) old text",
       inferred_fields: ["cache_write_per_mtok"],
-      input_per_mtok: 0.1, cache_write_per_mtok: 0.125, cache_write_multiplier: 1.25,
+      input_per_mtok: 0.1, cache_write_per_mtok: 0.125,
       cache_read_per_mtok: 0.01, cache_read_multiplier: 0.1,
     }) === "printed-labelled",
     "a quoted $0.125 must not be labelled inferred");
@@ -942,7 +942,7 @@ section("rate provenance is a rule the data can fail");
       inferred_fields: ["cache_read_multiplier"] }) === "ok", "the clean shape");
   check("a 'not published' zero is a sentinel, not a derived value",
     probe({ provenance: "verified", note: "no write column is published — that is not published, not free. INFERRED (cache_read_multiplier): 0.5 is 1/2",
-      input_per_mtok: 2, cache_write_per_mtok: 0, cache_write_multiplier: 0, cache_read_per_mtok: 1,
+      input_per_mtok: 2, cache_write_per_mtok: 0, cache_read_per_mtok: 1,
       cache_read_multiplier: 0.5, inferred_fields: ["cache_read_multiplier"] }) === "ok",
     "gpt-4o's absent write column");
 
@@ -1066,7 +1066,6 @@ section("rate fields that nothing reads");
     offpeak_input_per_mtok: "DeepSeek off-peak is recorded; the table prices at peak on purpose so no estimate is optimistic",
     offpeak_cache_read_per_mtok: "same",
     offpeak_output_per_mtok: "same",
-    inferred_fields: "read by the provenance rule in this file; the pricer never consults it. provenance itself is typed in src/price.ts, so it is not listed here.",
   };
 
   const undeclared = unread.filter((f) => !DECLARED_UNREAD[f]);
@@ -1076,6 +1075,71 @@ section("rate fields that nothing reads");
   const staleReasons = Object.keys(DECLARED_UNREAD).filter((f) => !unread.includes(f));
   check("and no field is still declared unread after it started being read", staleReasons.length === 0,
     `now read, remove the excuse: ${staleReasons.join(", ")}`);
+}
+
+section("the README names the version that is actually on npm");
+
+{
+  // A README naming an unpublished version is the same defect as a spacing figure
+  // measured around a deleted label: true of the intention, false of the artefact.
+  // These are the places the README makes a VERSION CLAIM about what to install.
+  const fs = require("fs");
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const cli = fs.readFileSync(path.join(ROOT, "src", "cli.ts"), "utf8");
+  const version = pkg.version;
+
+  const cliVersion = (cli.match(/export const VERSION = "([^"]+)"/) || [])[1];
+  check("src/cli.ts announces the package version", cliVersion === version, `${cliVersion} vs ${version}`);
+
+  // Every claim-bearing line, with the reason each one is a claim.
+  const claims = [
+    [/^\$ npm view cacheproof@([0-9][^ ]*) /gm, "npm view command"],
+    [/^\$ npm pack cacheproof@([0-9][^ ]*) /gm, "npm pack command"],
+    [/npm view cacheproof@([0-9][^ ]*) dist/g, "npm view command"],
+    [/^Published on npm[^\n]*/gm, "install sentence"],
+    [/git checkout v([0-9][^\s]*) /gm, "CI checkout tag"],
+    [/(?:^|\s)cacheproof ([0-9]+\.[0-9]+\.[0-9]+) — /gm, "transcript banner"],
+  ];
+  const wrong = [];
+  for (const [pattern, label] of claims) {
+    for (const match of readme.matchAll(pattern)) {
+      const found = match[1];
+      if (label === "transcript banner" && !found) continue;
+      if (found && found !== version) wrong.push(`${label}: "${found}" (README) != ${version} (package.json)`);
+      if (!found && label === "install sentence" && !readme.match(/Published on npm[^\n]*`0\.|Published on npm[^\n]*— \*\*`([0-9.]+)`/)) {
+        wrong.push("install sentence names no version");
+      }
+    }
+  }
+  check("every README version claim equals package.json", wrong.length === 0, wrong.slice(0, 5).join(" | "));
+
+  // The install sentence must name a version at all, and it must be the live one.
+  const install = (readme.match(/^Published on npm[^\n]*$/m) || [""])[0];
+  check("the install sentence names the current release", install.includes(`\`${version}\``),
+    install.slice(0, 120));
+
+  // A deliberate exclusion, stated rather than silently skipped: a CAPTURED
+  // response header (`x-cacheproof-version: 0.2.0`) records the version that
+  // produced it, and rewriting it to the current version would falsify evidence.
+  // It is therefore not covered by the claim scan above. An earlier version of
+  // this file asserted something about those lines that was satisfied by `|| true`
+  // — a check that could not fail. It is deleted rather than kept for the look.
+
+  // No forward-reference to an unpublished version.
+  const published = version;
+  const nextPatch = `${published.split(".").slice(0, 2).join(".")}.${Number(published.split(".")[2]) + 1}`;
+  check(`the README does not name the unreleased ${nextPatch}`,
+    !new RegExp(`\\b${nextPatch.replace(/\./g, "\\.")}\\b`).test(readme.slice(0, 2000)),
+    `found ${nextPatch} in the first 2000 chars`);
+
+  // Item 4: the transcript claims to be real output, so it must carry the current
+  // qualifier and not the stale bare form.
+  check("the README transcript carries the scoped noun", /prefill cost at 18420 calls/.test(readme),
+    "no 'prefill cost at 18420 calls'");
+  check("and not the stale bare form it replaced", !/[^t] at 18420 calls:/.test(readme),
+    "stale 'at 18420 calls:' present");
+  check("and states the omission", /output tokens are not included/.test(readme), "no omission line");
 }
 
 section("README examples against the PUBLISHED tarball");
@@ -1104,10 +1168,23 @@ section("README examples against the PUBLISHED tarball");
   check("the marker names the release it was verified against", Boolean(meta.verified), JSON.stringify(meta));
   check("the marker names the date of that verification", Boolean(meta.date), JSON.stringify(meta));
   check("the marker states the expected behaviour on that release",
-    meta["expect-on-verified"] === "exit2", meta["expect-on-verified"]);
+    ["exit2", "exit0", "not-exit2"].includes(meta["expect-on-verified"]), meta["expect-on-verified"]);
   check("and the requirement is VISIBLE prose, not only a comment",
-    /Version requirement/.test(readme) && readme.includes(`cacheproof@${meta.verified || "0.2.0"}`),
+    /Version requirement/.test(readme) && readme.includes(`cacheproof@${meta.verified || "0.3.0"}`),
     "reader would not see it");
+
+  // Transcript freshness: README claims to show real CLI output, so guard against
+  // the stale bare `at 18420 calls:` phrasing returning without `prefill cost`.
+  check(
+    "README transcript uses current 'prefill cost at 18420 calls:' phrasing",
+    readme.includes("prefill cost at 18420 calls:"),
+    "missing 'prefill cost at 18420 calls:'",
+  );
+  check(
+    "README transcript does not carry stale bare 'at 18420 calls:' without 'prefill cost'",
+    !/(?<!prefill cost )at 18420 calls:/.test(readme),
+    "found stale bare 'at 18420 calls:'",
+  );
 
   // Every runnable example: the command line from README, reduced to argv.
   const examples = [];
@@ -1187,19 +1264,36 @@ section("README examples against the PUBLISHED tarball");
     check(`cacheproof@${ver} ships a cli`, fs.existsSync(publishedCli), publishedCli);
 
     if (fs.existsSync(publishedCli)) {
-      const expectedExit = meta["expect-on-verified"] === "exit2" ? 2 : 0;
+      const expectMode = meta["expect-on-verified"];
+      const matchesExpectation = (status, mode) => {
+        if (mode === "not-exit2") return status !== 2;
+        if (mode === "exit2") return status === 2;
+        if (mode === "exit0") return status === 0;
+        return false;
+      };
+      // Verify both exit2 and not-exit2 semantics stay intact regardless of which token README currently uses.
+      check("not-exit2 accepts exit 0 and 1 and rejects exit 2",
+        matchesExpectation(0, "not-exit2") && matchesExpectation(1, "not-exit2") && !matchesExpectation(2, "not-exit2"),
+        "not-exit2 matcher broken");
+      check("exit2 accepts exit 2 and rejects exit 0 and 1",
+        matchesExpectation(2, "exit2") && !matchesExpectation(0, "exit2") && !matchesExpectation(1, "exit2"),
+        "exit2 matcher broken");
+
       const wrong = [];
       for (const e of runnable) {
         const out = spawnSync(process.execPath, [publishedCli, ...e.argv], { encoding: "utf8" });
-        if (out.status !== expectedExit) wrong.push(`${e.line} -> exit ${out.status}, README says ${expectedExit}`);
+        if (!matchesExpectation(out.status, expectMode)) {
+          wrong.push(`${e.line} -> exit ${out.status}, README says ${expectMode}`);
+        }
       }
-      check(`every README example behaves on cacheproof@${ver} as the README states (exit ${expectedExit})`,
+      check(`every README example behaves on cacheproof@${ver} as the README states (${expectMode})`,
         wrong.length === 0, wrong.join(" | "));
-      check(`the published table really is the older one that makes exit ${expectedExit} true`,
-        expectedExit !== 2 || !JSON.stringify(
-          JSON.parse(fs.readFileSync(path.join(unpack, "package", "rates", "rates.json"), "utf8")).providers.anthropic.models
-        ).includes("claude-sonnet-5-5"),
-        "published table already carries the current id — the README warning is stale");
+      const publishedModels = JSON.stringify(
+        JSON.parse(fs.readFileSync(path.join(unpack, "package", "rates", "rates.json"), "utf8")).providers.anthropic.models
+      );
+      check(`the published table matches README expectation (${expectMode}) on cacheproof@${ver}`,
+        expectMode === "exit2" ? !publishedModels.includes("claude-sonnet-5-5") : publishedModels.includes("claude-sonnet-5-5"),
+        "published table disagrees with README expectation");
     }
   }
   fs.rmSync(tmp, { recursive: true, force: true });
