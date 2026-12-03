@@ -219,6 +219,12 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
   let sharedBytes = b.cachedBytes;
   let regionTruncated = false;
   const notes: string[] = ["token counts are estimated as canonical bytes / 4; cacheproof ships no tokeniser"];
+  if (options.model && options.model !== resolved.model) {
+    notes.push(
+      `model "${options.model}" priced with the "${resolved.model}" row` +
+        (resolved.rate.model_version ? ` (vendor version ${resolved.rate.model_version})` : ""),
+    );
+  }
 
   if (cacheMode === "implicit") {
     const shared = offset ?? b.canonical.bytes.length;
@@ -461,11 +467,27 @@ function main(argv: string[]): number {
         resolved.provider.cache_mode,
       );
       if (json) {
-        process.stdout.write(`${JSON.stringify({ tool: "cacheproof", version: VERSION, provider, model: resolved.model, ...price }, null, 2)}\n`);
+        process.stdout.write(`${JSON.stringify(
+            {
+              tool: "cacheproof",
+              version: VERSION,
+              provider,
+              model: resolved.model,
+              model_requested: options.model ?? null,
+              model_version: resolved.rate.model_version ?? null,
+              ...price,
+            },
+            null,
+            2,
+          )}\n`);
       } else {
         process.stdout.write(
           `cacheproof ${VERSION} — ${table.display ?? `pricing as of ${table.as_of}`}\n` +
-            `${provider} / ${resolved.model}\n\n` +
+            `${provider} / ${resolved.model}` +
+            (options.model && options.model !== resolved.model
+              ? `  (resolved from "${options.model}")`
+              : "") +
+            `\n\n` +
             `prefix ${price.prefixTokens} tok · tail ${price.tailTokens} tok · total ${price.totalTokens} tok\n` +
             `miss ${price.missCost.toFixed(8)} USD · hit ${price.hitCost.toFixed(8)} USD · ${price.multiple.toFixed(4)}x\n`,
         );

@@ -661,6 +661,127 @@ if (headline) {
 }
 
 // ------------------------------------------------------------ gateway v0.2
+section("model id resolution");
+
+{
+  const fs = require("fs");
+  const os = require("os");
+
+  // The fleet sends this id; the row is keyed "deepseek-flash".
+  const byAlias = run(["price", "--tokens-prefix", "2000", "--tokens-total", "2437",
+    "--provider", "deepseek", "--model", "deepseek-v4.1-flash"]);
+  check("an alias resolves", byAlias.code === 0, byAlias.stderr.trim());
+  check("and the report names the row it used", /deepseek \/ deepseek-flash/.test(byAlias.stdout),
+    byAlias.stdout.split("\n").filter((l) => l.includes("deepseek")).slice(0, 2).join(" | "));
+  check("and says it resolved from the requested id", /resolved from "deepseek-v4\.1-flash"/.test(byAlias.stdout),
+    byAlias.stdout.split("\n").find((l) => l.includes("resolved from")));
+
+  // The vendor's own version string, read by nothing before this card.
+  const byVersion = run(["price", "--tokens-prefix", "2000", "--tokens-total", "2437",
+    "--provider", "deepseek", "--model", "DeepSeek-V4.1-Flash-1017"]);
+  check("the vendor model_version resolves", byVersion.code === 0, byVersion.stderr.trim());
+  check("to the same row", /deepseek-flash/.test(byVersion.stdout), byVersion.stdout.split("\n")[1]);
+
+  // Case and surrounding space are not a different model.
+  const shouting = run(["price", "--tokens-prefix", "2000", "--tokens-total", "2437",
+    "--provider", "deepseek", "--model", "  DEEPSEEK-V4.1-FLASH  "]);
+  check("case and padding do not change the row", shouting.code === 0, shouting.stderr.trim());
+  check("and it still names deepseek-flash", /deepseek-flash/.test(shouting.stdout), shouting.stdout.split("\n")[1]);
+
+  // An exact id needs no resolution line: nothing was resolved.
+  const exact = run(["price", "--tokens-prefix", "2000", "--tokens-total", "2437",
+    "--provider", "deepseek", "--model", "deepseek-flash"]);
+  check("an exact id resolves", exact.code === 0, exact.stderr.trim());
+  check("and claims no resolution it did not do", !/resolved from/.test(exact.stdout), exact.stdout.split("\n")[1]);
+
+  // A typo is not an alias. This is the assertion the card exists for: resolution
+  // must not become guessing.
+  const typo = run(["price", "--tokens-prefix", "2000", "--tokens-total", "2437",
+    "--provider", "deepseek", "--model", "deepseek-flashh"]);
+  check("a typo still fails", typo.code === 2, `exit ${typo.code}`);
+  check("a typo is not fuzzy-matched", /not in the rate table/.test(typo.stderr), typo.stderr.trim().slice(0, 120));
+  check("a typo reports the ids that would have worked", /also answers to/.test(typo.stderr), "no alias list");
+  check("a typo does not silently price at the default", !/miss cost/.test(typo.stdout), "priced anyway");
+
+  // A near-miss that is one character from a REAL id must not resolve either.
+  const nearMiss = run(["price", "--tokens-prefix", "100", "--tokens-total", "200",
+    "--provider", "deepseek", "--model", "deepseek-v4.1-flashh"]);
+  check("a near-miss alias fails too", nearMiss.code === 2, `exit ${nearMiss.code}`);
+
+  // --json carries both ids, so a pipeline can see the substitution.
+  const asJson = run(["price", "--tokens-prefix", "2000", "--tokens-total", "2437",
+    "--provider", "deepseek", "--model", "deepseek-v4.1-flash", "--json"]);
+  let doc = null;
+  try { doc = JSON.parse(asJson.stdout); } catch { doc = null; }
+  check("--json records the requested id", doc && doc.model_requested === "deepseek-v4.1-flash",
+    doc ? String(doc.model_requested) : "unparsed");
+  check("--json records the row actually used", doc && doc.model === "deepseek-flash",
+    doc ? String(doc.model) : "unparsed");
+
+  // Two rows claiming the same alias is an ambiguous table, not a coin flip.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-ambiguous-"));
+  const table = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+  table.providers.deepseek.models["deepseek-v4-pro"].aliases =
+    (table.providers.deepseek.models["deepseek-v4-pro"].aliases || []).concat("deepseek-v4.1-flash");
+  const tablePath = path.join(tmp, "ambiguous.json");
+  fs.writeFileSync(tablePath, JSON.stringify(table));
+  const ambiguous = run(["price", "--tokens-prefix", "100", "--tokens-total", "200",
+    "--provider", "deepseek", "--model", "deepseek-v4.1-flash", "--rates", tablePath]);
+  check("an ambiguous alias exits 2", ambiguous.code === 2, `exit ${ambiguous.code}`);
+  check("an ambiguous alias names both rows",
+    /ambiguous/.test(ambiguous.stderr) && /deepseek-flash/.test(ambiguous.stderr) && /deepseek-v4-pro/.test(ambiguous.stderr),
+    ambiguous.stderr.trim());
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+section("rate fields that nothing reads");
+
+{
+  // Every field in rates.json is either consumed by src/ or listed here with a
+  // reason. A new field that nobody reads fails this check, because silence is
+  // how "recorded" becomes "believed".
+  const fs = require("fs");
+  const pathMod = require("path");
+  const table = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+
+  const fields = new Set();
+  for (const provider of Object.values(table.providers)) {
+    for (const row of Object.values(provider.models)) {
+      for (const key of Object.keys(row)) fields.add(key);
+    }
+  }
+
+  const sources = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = pathMod.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".ts")) sources.push(fs.readFileSync(full, "utf8"));
+    }
+  };
+  walk(path.join(ROOT, "src"));
+  const code = sources.join("\n");
+  const unread = [...fields].filter((f) => !new RegExp(`\\b${f}\\b`).test(code)).sort();
+
+  const DECLARED_UNREAD = {
+    output_per_mtok: "priced by nothing: check/diff compare prefill miss vs hit, where output tokens are equal and cancel. See the follow-up card — a 'bill' without output is a prefill bill.",
+    cache_write_12h_per_mtok: "recorded because the vendor publishes it; no TTL variant is modelled yet",
+    cache_write_1h_per_mtok: "same — Anthropic 1h writes are recorded, not priced",
+    cache_write_1h_multiplier: "same",
+    offpeak_input_per_mtok: "DeepSeek off-peak is recorded; the table prices at peak on purpose so no estimate is optimistic",
+    offpeak_cache_read_per_mtok: "same",
+    offpeak_output_per_mtok: "same",
+  };
+
+  const undeclared = unread.filter((f) => !DECLARED_UNREAD[f]);
+  check("no rate field is read by nothing without a stated reason", undeclared.length === 0,
+    `undeclared unread: ${undeclared.join(", ")}`);
+
+  const staleReasons = Object.keys(DECLARED_UNREAD).filter((f) => !unread.includes(f));
+  check("and no field is still declared unread after it started being read", staleReasons.length === 0,
+    `now read, remove the excuse: ${staleReasons.join(", ")}`);
+}
+
 section("baseline wedge");
 
 {

@@ -136,6 +136,14 @@ without the gateway in front.
 A missing header is an integration bug, not a gateway bug: the gateway cannot know which vendor
 header an arbitrary upstream requires, so it never invents one.
 
+**Model ids resolve three ways, and no other way.** The row's own id (`deepseek-flash`), a declared
+alias (`deepseek-v4.1-flash`), or the vendor's version string (`DeepSeek-V4.1-Flash-1017`) — case and
+surrounding space are ignored. When a name resolves to a different row the output says so
+(`deepseek / deepseek-flash  (resolved from "deepseek-v4.1-flash")`), and `--json` carries both
+`model` and `model_requested`. **A typo does not resolve**: `deepseek-flashh` exits 2 and lists the ids
+that would have worked. Resolution is declared in the data (`aliases`), never guessed by similarity, so
+a typo cannot silently price your request at the wrong model.
+
 An unknown option is refused — `cacheproof: unknown option "--rate"` on stderr, exit 2 — never
 silently ignored. A one-character typo must not turn `--rates your-table.json` into the built-in table
 with no diagnostic, or `--json` into prose in a pipeline that asked for JSON.
@@ -332,6 +340,15 @@ class of bug survives in the first place.
 ## What it does not do (read this before trusting a number)
 
 - **It does not call a provider.** It compares two payloads you already captured. No keys, no network.
+- **Output tokens are not priced.** `check` and `diff` price the *prefill*: the same request with its
+  cache intact versus broken. Output tokens are identical in both branches, so they cancel — correct
+  for the miss multiple, which is the number this tool exists to produce. It does mean the `--calls`
+  line is a **prefill bill**, not a total bill: do not quote it as monthly spend. `rates.json` carries
+  `output_per_mtok` for every priced model so the figure is available; nothing reads it yet.
+- **Rates carry fields the code does not use yet** — 12h and 1h cache-write rates, and DeepSeek's
+  off-peak figures. They are recorded because the vendor publishes them and a table that drops what it
+  cannot price is a table you cannot audit later. `test/run.js` fails if a rate field is read by
+  nothing **and** has no stated reason, so a new unread field cannot appear in silence.
 - **Token counts are estimated** as canonical bytes / 4. `cacheproof` ships no tokeniser, because a
   tokeniser per provider is a dependency tree per provider. The *arithmetic* is exact and
   unit-tested; the absolute token count is labelled `~` everywhere on purpose.

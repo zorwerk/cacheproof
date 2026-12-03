@@ -202,7 +202,10 @@
           "cache_read_multiplier": 0.05,
           "cache_write_12h_per_mtok": 5.0,
           "output_per_mtok": 10.0,
-          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier). Still current \u2014 gpt-6.2-sol is a separate model, not a successor that retires this one."
+          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier). Still current \u2014 gpt-6.2-sol is a separate model, not a successor that retires this one.",
+          "aliases": [
+            "gpt-6-1-sol"
+          ]
         },
         "gpt-6-astra": {
           "input_per_mtok": 10.0,
@@ -229,7 +232,10 @@
           "cache_write_per_mtok": 2.5,
           "cache_write_multiplier": 1.25,
           "cache_write_12h_per_mtok": 5.0,
-          "output_per_mtok": 10.0
+          "output_per_mtok": 10.0,
+          "aliases": [
+            "gpt-6-2-sol"
+          ]
         },
         "gpt-6.2-astra": {
           "input_per_mtok": 8.0,
@@ -257,7 +263,11 @@
           "offpeak_cache_read_per_mtok": 0.003,
           "offpeak_output_per_mtok": 0.6,
           "output_per_mtok": 1.2,
-          "model_version": "DeepSeek-V4.1-Flash-1017"
+          "model_version": "DeepSeek-V4.1-Flash-1017",
+          "aliases": [
+            "deepseek-v4.1-flash",
+            "deepseek-v4-1-flash"
+          ]
         },
         "deepseek-v4-pro": {
           "input_per_mtok": 1.32,
@@ -269,7 +279,11 @@
           "offpeak_cache_read_per_mtok": 0.022,
           "offpeak_output_per_mtok": 1.98,
           "output_per_mtok": 3.96,
-          "model_version": "DeepSeek-V4-Pro-0813"
+          "model_version": "DeepSeek-V4-Pro-0813",
+          "aliases": [
+            "deepseek-v4.1-pro",
+            "deepseek-v4-1-pro"
+          ]
         },
         "deepseek-v2.5": {
           "input_per_mtok": 0.14,

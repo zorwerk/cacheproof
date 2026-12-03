@@ -19,6 +19,10 @@ export interface ModelRate {
   cache_read_per_mtok: number;
   cache_write_multiplier?: number;
   cache_read_multiplier?: number;
+  /** Vendor version string this row was read from, e.g. "DeepSeek-V4.1-Flash-1017". */
+  model_version?: string;
+  /** Other ids this row answers to. Declared in the data, never guessed. */
+  aliases?: string[];
 }
 
 export interface ProviderRate {
@@ -82,13 +86,55 @@ export function resolveRate(
     );
   }
   const chosen = model ?? entry.default_model;
-  const rate = entry.models[chosen];
-  if (!rate) {
+
+  // A model is commonly known by a different string than the one the table is
+  // keyed on: the fleet sends "deepseek-v4.1-flash", the row is "deepseek-flash",
+  // and the vendor calls it "DeepSeek-V4.1-Flash-1017". Resolution is exact and
+  // declared — the row lists the ids it answers to — so a typo still fails.
+  const found = matchModel(entry, chosen);
+  if (found.ambiguous.length > 1) {
     throw new RateError(
-      `model "${chosen}" is not in the rate table for ${provider} (known: ${Object.keys(entry.models).join(", ")})`,
+      `model "${chosen}" is ambiguous in the rate table for ${provider}: it matches ` +
+        `${found.ambiguous.map((id) => `"${id}"`).join(" and ")} — name the row you mean`,
     );
   }
-  return { rate, provider: entry, model: chosen };
+  if (!found.id) {
+    const aliases = Object.entries(entry.models)
+      .flatMap(([id, rate]) => (rate.aliases ?? []).map((alias) => `${alias} -> ${id}`))
+      .concat(
+        Object.entries(entry.models)
+          .filter(([, rate]) => rate.model_version)
+          .map(([id, rate]) => `${rate.model_version} -> ${id}`),
+      );
+    throw new RateError(
+      `model "${chosen}" is not in the rate table for ${provider} ` +
+        `(known: ${Object.keys(entry.models).join(", ")})` +
+        (aliases.length > 0 ? ` (also answers to: ${aliases.join(", ")})` : ""),
+    );
+  }
+  return { rate: entry.models[found.id] as ModelRate, provider: entry, model: found.id };
+}
+
+/**
+ * Exact id first, then a declared alias, then the vendor's `model_version`.
+ * Comparison is case-insensitive and trimmed, and nothing else: no prefixes, no
+ * fuzzy distance, no partial match. `deepseek-flashh` must fail, and it will.
+ */
+function matchModel(entry: ProviderRate, wanted: string): { id: string | null; ambiguous: string[] } {
+  const want = wanted.trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(entry.models, wanted)) return { id: wanted, ambiguous: [] };
+
+  const hits = Object.entries(entry.models)
+    .filter(([id, rate]) => {
+      if (id.toLowerCase() === want) return true;
+      if ((rate.aliases ?? []).some((alias) => alias.toLowerCase() === want)) return true;
+      if (rate.model_version && rate.model_version.toLowerCase() === want) return true;
+      return false;
+    })
+    .map(([id]) => id);
+
+  if (hits.length === 1) return { id: hits[0] as string, ambiguous: [] };
+  return { id: null, ambiguous: hits };
 }
 
 export interface PriceInput {
