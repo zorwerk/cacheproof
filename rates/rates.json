@@ -164,7 +164,8 @@
           "cache_read_per_mtok": 1.5,
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 30.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "note": "RETIRED by the vendor \u2014 no longer offered for new traffic. Retained so a historical capture still prices at the rate it was actually billed. Do not treat as a current option."
         },
         "claude-opus-4": {
           "input_per_mtok": 15.0,
@@ -173,7 +174,8 @@
           "cache_read_per_mtok": 1.5,
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 30.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "note": "RETIRED by the vendor \u2014 no longer offered for new traffic. Retained so a historical capture still prices at the rate it was actually billed. Do not treat as a current option."
         }
       }
     },
@@ -189,7 +191,8 @@
           "cache_write_multiplier": 0,
           "cache_read_per_mtok": 1.25,
           "cache_read_multiplier": 0.5,
-          "note": "LEGACY - transcribed 2026-11 and not re-verified on 2026-12-03 (the id is not on the vendor page). Retained only because the fixtures pin it; its 0.5x read rate is the old table's error and must not be quoted as current."
+          "output_per_mtok": 10.0,
+          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/models/gpt-4o: $2.50 input / $1.25 cached / $10.00 output. The alias is live; its dated snapshots (gpt-4o-2024-08-06, gpt-4o-2024-11-20) are marked deprecated by the vendor and gpt-4o-2024-05-13 is shut down. Its 0.5x cached rate is CORRECT for this model. The defect was never this row: it was applying 0.5x to every OpenAI model, when 2026 ids such as gpt-6.1-sol read at 0.05x. An earlier revision of this table wrongly marked the row LEGACY and absent from the vendor page; both claims were false. No write column is published on that model page, so cache_write stays 0 here \u2014 that is 'not published', NOT 'free'. The value is inert because openai.cache_mode is implicit and computePrice only reads a write rate on the explicit branch."
         },
         "gpt-6.1-sol": {
           "input_per_mtok": 2.0,
@@ -198,7 +201,8 @@
           "cache_read_per_mtok": 0.1,
           "cache_read_multiplier": 0.05,
           "cache_write_12h_per_mtok": 5.0,
-          "output_per_mtok": 10.0
+          "output_per_mtok": 10.0,
+          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier). Still current \u2014 gpt-6.2-sol is a separate model, not a successor that retires this one."
         },
         "gpt-6-astra": {
           "input_per_mtok": 10.0,
@@ -216,7 +220,7 @@
           "cache_read_per_mtok": 0.01,
           "cache_read_multiplier": 0.1,
           "cache_write_12h_per_mtok": 0.25,
-          "note": "cache_write DERIVED: the Standard tier table does not list this id, and the marketing page lists it without a write column. 0.125 = 1.25x its published input, the multiplier the vendor publishes for every model it does list. Verified as a derivation, not quoted as a column value.",
+          "note": "VERIFIED 2026-12-03. The marketing page lists this id at $0.10 input / $0.01 cached / $0.50 output with no write column; the API docs pricing page carries its write columns in the Flex tier table ($0.0625 30m, $0.125 12h), and Standard is exactly twice Flex, so the Standard 30m write is $0.125 \u2014 1.25x its input, the same multiplier as every other row. Quoted from the vendor's tables, not invented, and the arithmetic that lifts Flex to Standard is stated so it can be checked.",
           "output_per_mtok": 0.5
         },
         "gpt-6.2-sol": {
