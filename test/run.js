@@ -945,6 +945,29 @@ section("action entry point");
   check("action: report survives a failing run", report && report.baseline && report.baseline.status === "new",
     report && report.baseline ? report.baseline.status : "absent");
 
+  // 5c. A command that runs but whose --help fails is BROKEN, not old. Reporting
+  // it as "too old to gate" would be a failure wearing a friendlier diagnosis.
+  const brokenBuild = path.join(tmp, "broken-cacheproof.sh");
+  fs.writeFileSync(
+    brokenBuild,
+    "#!/usr/bin/env bash\n" +
+      'if [ "$1" = "--help" ]; then echo "MODULE_NOT_FOUND" >&2; exit 1; fi\n' +
+      "exit 2\n",
+    { mode: 0o755 },
+  );
+  const broken = runAction({
+    CP_COMMAND: brokenBuild,
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "b.json"),
+  });
+  check("action: a broken install exits 2", broken.status === 2, `exit ${broken.status}`);
+  check(
+    "action: a broken install is not reported as merely old",
+    /installation is broken|help failed/.test(broken.stdout + broken.stderr) &&
+      !/too old to gate/.test(broken.stdout + broken.stderr),
+    (broken.stdout + broken.stderr).trim(),
+  );
+
   // 5b. A cacheproof WITHOUT --baseline must not look like a working gate. The
   // stub below is the shape of 0.2.0: help that omits the flag, and exit 2 on an
   // option it does not know — which a caller cannot tell from "your change broke
@@ -970,9 +993,59 @@ section("action entry point");
   );
   check("action: annotates the capability failure", /::error::/.test(stale.stdout), stale.stdout.trim());
 
-  // 6. Bad input under the action still exits 2, not 1: cannot-decide never reads as a regression.
-  const bad = runAction({ CP_BEFORE: path.join(FIX, "not-json.json"), CP_AFTER: path.join(FIX, "b.json") });
+  // 6. Bad input under the action still exits 2, not 1: cannot-decide never reads as a regression,
+  //    and exit 2 must preserve status="error" + emit ::error:: even if a stale report was present.
+  const badGhOut = path.join(tmp, "bad-gh-output.txt");
+  fs.writeFileSync(path.join(tmp, "report.json"), JSON.stringify({ clean: true }), "utf8");
+  const bad = runAction({
+    CP_BEFORE: path.join(FIX, "not-json.json"),
+    CP_AFTER: path.join(FIX, "b.json"),
+    GITHUB_OUTPUT: badGhOut,
+  });
   check("action: bad input exits 2", bad.status === 2, `exit ${bad.status}`);
+  check("action: bad input (exit 2) emits ::error:: annotation", /::error::/.test(bad.stdout), bad.stdout.trim());
+  const badOutText = fs.readFileSync(badGhOut, "utf8");
+  check("action: exit 2 keeps status=error", /^status=error$/m.test(badOutText), badOutText.trim());
+
+  // 7. CP_COMMAND with quoted spaces (`node "/path with spaces/cli.js"`) and single executable with spaces both work.
+  const spacedDir = path.join(tmp, "dir with spaces");
+  fs.mkdirSync(spacedDir, { recursive: true });
+  const spacedCli = path.join(spacedDir, "cli.js");
+  fs.symlinkSync(CLI, spacedCli);
+  const spacedRun = runAction({
+    CP_COMMAND: `${process.execPath} "${spacedCli}"`,
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "a-later.json"),
+  });
+  check("action: node with quoted space path exits 0", spacedRun.status === 0, `exit ${spacedRun.status} ${spacedRun.stderr.trim()}`);
+  check("action: node with quoted space path reports known", /known and recorded/.test(spacedRun.stdout), spacedRun.stdout.trim());
+
+  const spacedExec = path.join(spacedDir, "cacheproof exec");
+  fs.writeFileSync(
+    spacedExec,
+    `#!/usr/bin/env bash\nexec "${process.execPath}" "${CLI}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const spacedExecRun = runAction({
+    CP_COMMAND: spacedExec,
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "a-later.json"),
+  });
+  check("action: single executable path with spaces exits 0", spacedExecRun.status === 0, `exit ${spacedExecRun.status} ${spacedExecRun.stderr.trim()}`);
+
+  // 8. Missing CP_COMMAND (127) fails with exit 2 and names the command in ::error::.
+  const missingCmd = path.join(tmp, "no such binary");
+  const missingRun = runAction({
+    CP_COMMAND: `"${missingCmd}"`,
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "b.json"),
+  });
+  check("action: missing CP_COMMAND exits 2", missingRun.status === 2, `exit ${missingRun.status}`);
+  check(
+    "action: missing CP_COMMAND emits ::error:: naming the command",
+    /::error::.*no such binary/.test(missingRun.stdout),
+    missingRun.stdout.trim(),
+  );
 
   fs.rmSync(tmp, { recursive: true, force: true });
 }
