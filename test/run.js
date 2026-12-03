@@ -747,6 +747,66 @@ section("the extrapolated figure names its scope");
     `${priceJson.prefill.hit_cost_usd} vs ${priceJson.hitCost * 100}`);
 }
 
+section("the discount field checks the money field");
+
+{
+  // A money field that is present next to a discount field that is silently
+  // absent is worse than both being absent: the first reads as verified and the
+  // second falls back to "no savings" in any consumer that multiplies them. Two
+  // of the six OpenAI rows shipped without cache_read_multiplier, and their
+  // prices were correct — which is precisely why nobody would have looked.
+  const fs = require("fs");
+  const table = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+
+  // Tolerance: 1e-6 absolute, on dollars per million tokens.
+  //   The values here are <= 15, and the smallest distinction that matters —
+  //   0.05x vs 0.10x, the exact confusion this table shipped once — is ~0.1 in
+  //   the product, five orders of magnitude larger. So 1e-6 absorbs binary float
+  //   error and a four-decimal rounding, and cannot hide a wrong multiplier.
+  //   It is NOT a magic constant: 1e-3 would have let a 0.0333 rounding pass and
+  //   1e-1 would have hidden the whole defect.
+  const TOLERANCE = 1e-6;
+
+  const problems = [];
+  for (const [vendor, provider] of Object.entries(table.providers)) {
+    for (const [model, row] of Object.entries(provider.models)) {
+      const mult = row.cache_read_multiplier;
+      if (mult === undefined || mult === null) {
+        problems.push(`${vendor}|${model}|cache_read_multiplier is missing (implied ${(row.cache_read_per_mtok / row.input_per_mtok).toFixed(6)})`);
+        continue;
+      }
+      if (typeof mult !== "number") {
+        problems.push(`${vendor}|${model}|cache_read_multiplier is ${JSON.stringify(mult)}, not a number`);
+        continue;
+      }
+      const expected = row.input_per_mtok * mult;
+      const drift = Math.abs(row.cache_read_per_mtok - expected);
+      if (drift > TOLERANCE) {
+        problems.push(`${vendor}|${model}|cache_read_per_mtok is ${row.cache_read_per_mtok} but input x multiplier is ${expected.toFixed(8)} (drift ${drift.toExponential(2)} > ${TOLERANCE})`);
+      }
+    }
+  }
+  check("every rate row carries the discount field, and the two fields agree",
+    problems.length === 0, problems.slice(0, 6).join(" | "));
+
+  // Positive controls: the two shapes this card exists for must be catchable.
+  const probe = (row) => {
+    const mult = row.cache_read_multiplier;
+    if (mult === undefined) return "missing";
+    return Math.abs(row.cache_read_per_mtok - row.input_per_mtok * mult) > TOLERANCE ? "disagree" : "ok";
+  };
+  check("the check catches a missing multiplier",
+    probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1 }) === "missing",
+    probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1 }));
+  check("the check catches a multiplier that disagrees with the price",
+    probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1, cache_read_multiplier: 0.1 }) === "disagree",
+    probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1, cache_read_multiplier: 0.1 }));
+  check("the check catches the 0.05 vs 0.1 confusion specifically",
+    probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1, cache_read_multiplier: 0.05 }) === "ok"
+      && probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1, cache_read_multiplier: 0.1 }) === "disagree",
+    "this is the pair that shipped wrong once");
+}
+
 section("rate provenance is a rule the data can fail");
 
 {
