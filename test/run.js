@@ -747,6 +747,83 @@ section("the extrapolated figure names its scope");
     `${priceJson.prefill.hit_cost_usd} vs ${priceJson.hitCost * 100}`);
 }
 
+section("rate provenance is a rule the data can fail");
+
+{
+  // The header promised that any row not read at the vendor page would say
+  // INFERRED. Four rows said "LEGACY … not on the vendor page" instead, and the
+  // token INFERRED appeared only inside the sentence defining it — so the rule
+  // could never fire on the data it governed. Same class as a documented flag
+  // that prints nothing: prose describing behaviour nothing enforces.
+  const fs = require("fs");
+  const table = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+  const ALLOWED = new Set(["verified", "legacy"]);
+  const bad = [];
+
+  for (const [vendor, provider] of Object.entries(table.providers)) {
+    for (const [model, row] of Object.entries(provider.models)) {
+      const where = (field) => `${vendor}|${model}|${field}`;
+      const note = String(row.note || "");
+      const prov = row.provenance;
+
+      if (prov === undefined) { bad.push(`${where("provenance")} missing`); continue; }
+      if (!ALLOWED.has(prov)) bad.push(`${where("provenance")} is "${prov}", not one of verified|legacy`);
+
+      const saysAbsent = /not on the vendor page|not re-verified/i.test(note);
+      if (prov === "legacy" && !saysAbsent) {
+        bad.push(`${where("note")} is provenance=legacy but does not say the id is absent from the vendor page`);
+      }
+      if (prov === "verified" && saysAbsent) {
+        bad.push(`${where("note")} claims provenance=verified while its note says the id is not on the vendor page`);
+      }
+
+      for (const field of row.inferred_fields || []) {
+        if (!Object.prototype.hasOwnProperty.call(row, field) || field === "inferred_fields") {
+          bad.push(`${where("inferred_fields")} names "${field}", which is not a field of the row`);
+        }
+        if (!/INFERRED/.test(note)) {
+          bad.push(`${where("note")} has inferred_fields but never uses the token INFERRED`);
+        }
+        if (prov === "legacy") {
+          bad.push(`${where("inferred_fields")} is pointless on a legacy row — the whole row is unverified`);
+        }
+      }
+    }
+  }
+  check("every rate row's provenance obeys the header, named by vendor|model|field",
+    bad.length === 0, bad.slice(0, 6).join(" | "));
+
+  // Positive controls: the rule must be able to fire on each shape it governs.
+  const probe = (row) => {
+    const note = String(row.note || "");
+    const saysAbsent = /not on the vendor page|not re-verified/i.test(note);
+    if (row.provenance === undefined) return "missing";
+    if (!ALLOWED.has(row.provenance)) return "vocabulary";
+    if (row.provenance === "legacy" && !saysAbsent) return "legacy-silent";
+    if (row.provenance === "verified" && saysAbsent) return "verified-but-absent";
+    for (const f of row.inferred_fields || []) if (!Object.prototype.hasOwnProperty.call(row, f)) return "phantom-field";
+    return "ok";
+  };
+  check("the rule catches a row with no provenance", probe({ note: "" }) === "missing", probe({ note: "" }));
+  check("the rule catches a row outside the vocabulary",
+    probe({ provenance: "INFERRED", note: "" }) === "vocabulary", probe({ provenance: "INFERRED", note: "" }));
+  check("the rule catches a legacy row whose note does not say so",
+    probe({ provenance: "legacy", note: "old model" }) === "legacy-silent",
+    probe({ provenance: "legacy", note: "old model" }));
+  check("the rule catches verified-while-absent — the shape Iris found",
+    probe({ provenance: "verified", note: "not on the vendor page on 2026-12-03" }) === "verified-but-absent",
+    probe({ provenance: "verified", note: "not on the vendor page on 2026-12-03" }));
+  check("the rule catches an inferred field that does not exist",
+    probe({ provenance: "verified", note: "INFERRED", inferred_fields: ["nope_per_mtok"] }) === "phantom-field",
+    probe({ provenance: "verified", note: "INFERRED", inferred_fields: ["nope_per_mtok"] }));
+
+  // And the header must describe the fields the data actually carries.
+  const header = String(table.provenance || "");
+  for (const token of ["provenance", "verified", "legacy", "inferred_fields", "INFERRED"]) {
+    check(`the provenance header mentions ${token}`, header.includes(token), header.slice(0, 120));
+  }
+}
+
 section("model id resolution");
 
 {
@@ -857,6 +934,7 @@ section("rate fields that nothing reads");
     offpeak_input_per_mtok: "DeepSeek off-peak is recorded; the table prices at peak on purpose so no estimate is optimistic",
     offpeak_cache_read_per_mtok: "same",
     offpeak_output_per_mtok: "same",
+    inferred_fields: "read by the provenance rule in this file; the pricer never consults it. provenance itself is typed in src/price.ts, so it is not listed here.",
   };
 
   const undeclared = unread.filter((f) => !DECLARED_UNREAD[f]);

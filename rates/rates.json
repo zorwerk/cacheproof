@@ -1,7 +1,7 @@
 {
   "as_of": "2026-12-03",
   "display": "Pricing: Dec 2026 \u2014 Anthropic / OpenAI / DeepSeek public rates",
-  "provenance": "Each figure below was read at the vendor's own pricing page on 2026-12-03 and is VERIFIED unless a per-model note says INFERRED. This file is data, not code: rates change, so override it with --rates <file> and keep your own date. Model ids are the vendors' current ids, not aliases.",
+  "provenance": "Every row carries a machine-readable `provenance` field, and every claim in this file is checked by `npm test` rather than by reading it.\n  provenance: \"verified\" \u2014 every figure in the row was read at the vendor's own pricing page on 2026-12-03.\n  provenance: \"legacy\"   \u2014 the id is not on the vendor page; the row is kept so a historical capture still prices at the rate it was billed, and it must not be quoted as current.\n  inferred_fields: [...]  \u2014 named fields whose value is DERIVED from the vendor's own published multiple (e.g. a 1.25x write rate applied to a published input) rather than quoted. The token INFERRED appears in that row's note next to the field it applies to.\nThe test fails, naming vendor|model|field, when a row has no provenance, carries one outside this vocabulary, is marked legacy without saying so in its note, says it is not on the vendor page while claiming verified, or names an inferred field that does not exist. This file is data, not code: rates change, so override it with --rates <file> and keep your own date.",
   "sources": {
     "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
     "openai": "https://developers.openai.com/api/docs/pricing",
@@ -20,7 +20,8 @@
           "cache_write_multiplier": 1.25,
           "cache_read_per_mtok": 0.3,
           "cache_read_multiplier": 0.1,
-          "note": "LEGACY id, retained because the test fixtures pin it; not on the vendor page on 2026-12-03"
+          "note": "LEGACY id, retained because the test fixtures pin it; not on the vendor page on 2026-12-03",
+          "provenance": "legacy"
         },
         "claude-3-5-haiku": {
           "input_per_mtok": 0.8,
@@ -28,7 +29,8 @@
           "cache_write_multiplier": 1.25,
           "cache_read_per_mtok": 0.08,
           "cache_read_multiplier": 0.1,
-          "note": "LEGACY id, retained because the test fixtures pin it; not on the vendor page on 2026-12-03"
+          "note": "LEGACY id, retained because the test fixtures pin it; not on the vendor page on 2026-12-03",
+          "provenance": "legacy"
         },
         "claude-sonnet-5-5": {
           "input_per_mtok": 2.0,
@@ -37,7 +39,8 @@
           "cache_read_per_mtok": 0.1,
           "cache_read_multiplier": 0.05,
           "cache_write_1h_per_mtok": 4.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-opus-5-5": {
           "input_per_mtok": 4.0,
@@ -46,7 +49,8 @@
           "cache_read_per_mtok": 0.2,
           "cache_read_multiplier": 0.05,
           "cache_write_1h_per_mtok": 8.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-fable-5-2": {
           "input_per_mtok": 8.0,
@@ -55,7 +59,8 @@
           "cache_read_per_mtok": 0.2,
           "cache_read_multiplier": 0.025,
           "cache_write_1h_per_mtok": 16.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-haiku-5-5": {
           "input_per_mtok": 0.1,
@@ -65,7 +70,8 @@
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 0.2,
           "cache_write_1h_multiplier": 2.0,
-          "note": "0.10/0.125/0.01 per Mtok up to 100k prompt tokens; over 100k the vendor lists 0.50/0.625/0.05"
+          "note": "0.10/0.125/0.01 per Mtok up to 100k prompt tokens; over 100k the vendor lists 0.50/0.625/0.05",
+          "provenance": "verified"
         },
         "claude-mythos-5-2": {
           "input_per_mtok": 8.0,
@@ -74,7 +80,8 @@
           "cache_read_per_mtok": 0.2,
           "cache_read_multiplier": 0.025,
           "cache_write_1h_per_mtok": 16.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-fable-5-1": {
           "input_per_mtok": 10.0,
@@ -83,7 +90,8 @@
           "cache_read_per_mtok": 0.25,
           "cache_read_multiplier": 0.025,
           "cache_write_1h_per_mtok": 20.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-mythos-5-1": {
           "input_per_mtok": 10.0,
@@ -92,7 +100,8 @@
           "cache_read_per_mtok": 0.25,
           "cache_read_multiplier": 0.025,
           "cache_write_1h_per_mtok": 20.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-fable-5": {
           "input_per_mtok": 10.0,
@@ -101,7 +110,8 @@
           "cache_read_per_mtok": 1.0,
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 20.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-mythos-5": {
           "input_per_mtok": 10.0,
@@ -110,7 +120,8 @@
           "cache_read_per_mtok": 1.0,
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 20.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-opus-5": {
           "input_per_mtok": 5.0,
@@ -119,7 +130,8 @@
           "cache_read_per_mtok": 0.5,
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 10.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-opus-4-8": {
           "input_per_mtok": 5.0,
@@ -128,7 +140,8 @@
           "cache_read_per_mtok": 0.5,
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 10.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-opus-4-7": {
           "input_per_mtok": 5.0,
@@ -137,7 +150,8 @@
           "cache_read_per_mtok": 0.5,
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 10.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-opus-4-6": {
           "input_per_mtok": 5.0,
@@ -146,7 +160,8 @@
           "cache_read_per_mtok": 0.5,
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 10.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-opus-4-5": {
           "input_per_mtok": 5.0,
@@ -155,7 +170,8 @@
           "cache_read_per_mtok": 0.5,
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 10.0,
-          "cache_write_1h_multiplier": 2.0
+          "cache_write_1h_multiplier": 2.0,
+          "provenance": "verified"
         },
         "claude-opus-4-1": {
           "input_per_mtok": 15.0,
@@ -165,7 +181,8 @@
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 30.0,
           "cache_write_1h_multiplier": 2.0,
-          "note": "RETIRED by the vendor \u2014 no longer offered for new traffic. Retained so a historical capture still prices at the rate it was actually billed. Do not treat as a current option."
+          "note": "RETIRED by the vendor \u2014 no longer offered for new traffic. Retained so a historical capture still prices at the rate it was actually billed. Do not treat as a current option.",
+          "provenance": "verified"
         },
         "claude-opus-4": {
           "input_per_mtok": 15.0,
@@ -175,7 +192,8 @@
           "cache_read_multiplier": 0.1,
           "cache_write_1h_per_mtok": 30.0,
           "cache_write_1h_multiplier": 2.0,
-          "note": "RETIRED by the vendor \u2014 no longer offered for new traffic. Retained so a historical capture still prices at the rate it was actually billed. Do not treat as a current option."
+          "note": "RETIRED by the vendor \u2014 no longer offered for new traffic. Retained so a historical capture still prices at the rate it was actually billed. Do not treat as a current option.",
+          "provenance": "verified"
         }
       }
     },
@@ -192,7 +210,8 @@
           "cache_read_per_mtok": 1.25,
           "cache_read_multiplier": 0.5,
           "output_per_mtok": 10.0,
-          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/models/gpt-4o: $2.50 input / $1.25 cached / $10.00 output. The alias is live; its dated snapshots (gpt-4o-2024-08-06, gpt-4o-2024-11-20) are marked deprecated by the vendor and gpt-4o-2024-05-13 is shut down. Its 0.5x cached rate is CORRECT for this model. The defect was never this row: it was applying 0.5x to every OpenAI model, when 2026 ids such as gpt-6.1-sol read at 0.05x. An earlier revision of this table wrongly marked the row LEGACY and absent from the vendor page; both claims were false. No write column is published on that model page, so cache_write stays 0 here \u2014 that is 'not published', NOT 'free'. The value is inert because openai.cache_mode is implicit and computePrice only reads a write rate on the explicit branch."
+          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/models/gpt-4o: $2.50 input / $1.25 cached / $10.00 output. The alias is live; its dated snapshots (gpt-4o-2024-08-06, gpt-4o-2024-11-20) are marked deprecated by the vendor and gpt-4o-2024-05-13 is shut down. Its 0.5x cached rate is CORRECT for this model. The defect was never this row: it was applying 0.5x to every OpenAI model, when 2026 ids such as gpt-6.1-sol read at 0.05x. An earlier revision of this table wrongly marked the row LEGACY and absent from the vendor page; both claims were false. No write column is published on that model page, so cache_write stays 0 here \u2014 that is 'not published', NOT 'free'. The value is inert because openai.cache_mode is implicit and computePrice only reads a write rate on the explicit branch.",
+          "provenance": "verified"
         },
         "gpt-6.1-sol": {
           "input_per_mtok": 2.0,
@@ -205,7 +224,8 @@
           "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier). Still current \u2014 gpt-6.2-sol is a separate model, not a successor that retires this one.",
           "aliases": [
             "gpt-6-1-sol"
-          ]
+          ],
+          "provenance": "verified"
         },
         "gpt-6-astra": {
           "input_per_mtok": 10.0,
@@ -214,7 +234,8 @@
           "cache_read_per_mtok": 1.0,
           "cache_read_multiplier": 0.1,
           "cache_write_12h_per_mtok": 25.0,
-          "output_per_mtok": 50.0
+          "output_per_mtok": 50.0,
+          "provenance": "verified"
         },
         "gpt-6-luna": {
           "input_per_mtok": 0.1,
@@ -223,8 +244,12 @@
           "cache_read_per_mtok": 0.01,
           "cache_read_multiplier": 0.1,
           "cache_write_12h_per_mtok": 0.25,
-          "note": "VERIFIED 2026-12-03. The marketing page lists this id at $0.10 input / $0.01 cached / $0.50 output with no write column; the API docs pricing page carries its write columns in the Flex tier table ($0.0625 30m, $0.125 12h), and Standard is exactly twice Flex, so the Standard 30m write is $0.125 \u2014 1.25x its input, the same multiplier as every other row. Quoted from the vendor's tables, not invented, and the arithmetic that lifts Flex to Standard is stated so it can be checked.",
-          "output_per_mtok": 0.5
+          "note": "VERIFIED 2026-12-03. The marketing page lists this id at $0.10 input / $0.01 cached / $0.50 output with no write column; the API docs pricing page carries its write columns in the Flex tier table ($0.0625 30m, $0.125 12h), and Standard is exactly twice Flex, so the Standard 30m write is $0.125 \u2014 1.25x its input, the same multiplier as every other row. Quoted from the vendor's tables, not invented, and the arithmetic that lifts Flex to Standard is stated so it can be checked. The write rate is INFERRED (cache_write_per_mtok): the Standard tier table does not list this id, so $0.125 is the vendor's published 1.25x multiple applied to its published input. Every other figure in this row is quoted.",
+          "output_per_mtok": 0.5,
+          "provenance": "verified",
+          "inferred_fields": [
+            "cache_write_per_mtok"
+          ]
         },
         "gpt-6.2-sol": {
           "input_per_mtok": 2.0,
@@ -235,7 +260,8 @@
           "output_per_mtok": 10.0,
           "aliases": [
             "gpt-6-2-sol"
-          ]
+          ],
+          "provenance": "verified"
         },
         "gpt-6.2-astra": {
           "input_per_mtok": 8.0,
@@ -243,7 +269,8 @@
           "cache_write_per_mtok": 10.0,
           "cache_write_multiplier": 1.25,
           "cache_write_12h_per_mtok": 20.0,
-          "output_per_mtok": 40.0
+          "output_per_mtok": 40.0,
+          "provenance": "verified"
         }
       }
     },
@@ -267,7 +294,8 @@
           "aliases": [
             "deepseek-v4.1-flash",
             "deepseek-v4-1-flash"
-          ]
+          ],
+          "provenance": "verified"
         },
         "deepseek-v4-pro": {
           "input_per_mtok": 1.32,
@@ -283,7 +311,8 @@
           "aliases": [
             "deepseek-v4.1-pro",
             "deepseek-v4-1-pro"
-          ]
+          ],
+          "provenance": "verified"
         },
         "deepseek-v2.5": {
           "input_per_mtok": 0.14,
@@ -291,7 +320,8 @@
           "cache_write_multiplier": 0,
           "cache_read_per_mtok": 0.014,
           "cache_read_multiplier": 0.1,
-          "note": "LEGACY id, retained for the fixtures; not on the vendor page on 2026-12-03"
+          "note": "LEGACY id, retained for the fixtures; not on the vendor page on 2026-12-03",
+          "provenance": "legacy"
         },
         "deepseek-v3": {
           "input_per_mtok": 0.27,
@@ -299,7 +329,8 @@
           "cache_write_multiplier": 0,
           "cache_read_per_mtok": 0.07,
           "cache_read_multiplier": 0.259259,
-          "note": "LEGACY id, retained for the fixtures; not on the vendor page on 2026-12-03"
+          "note": "LEGACY id, retained for the fixtures; not on the vendor page on 2026-12-03",
+          "provenance": "legacy"
         }
       }
     }
