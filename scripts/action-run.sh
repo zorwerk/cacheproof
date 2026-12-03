@@ -62,6 +62,18 @@ else
   read -r -a CP_CMD <<< "$CP_COMMAND"
 fi
 
+# Capability guard. A gate that cannot gate must not look installed: an older
+# cacheproof ignores nothing silently, it exits 2 on an unknown option, and a
+# caller reading only "step failed" cannot tell that from a real regression.
+# Guard the PROPERTY we need, not a version number we cannot know today.
+if ! "${CP_CMD[@]}" --help 2>/dev/null | grep -q -- "--baseline"; then
+  echo "cacheproof: this cacheproof build does not support --baseline / --fail-on-new-miss." >&2
+  echo "cacheproof: refusing to run rather than failing in a way that reads like a real result." >&2
+  "${CP_CMD[@]}" --version >&2 2>/dev/null || true
+  echo "::error::cacheproof is installed but too old to gate (no --baseline). Pin a version that has it."
+  exit 2
+fi
+
 "${CP_CMD[@]}" "${args[@]}" --json > "$CP_OUTPUT"
 code=$?
 

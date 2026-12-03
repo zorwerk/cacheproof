@@ -45,8 +45,10 @@ inputs:
     default: "1"
   version:
     description: >-
-      cacheproof version to run. `--baseline` and `--fail-on-new-miss` need a release that has them;
-      pin an exact version in CI rather than floating.
+      cacheproof version to run. Defaults to `latest`, which may be a build without
+      `--baseline` / `--fail-on-new-miss`. That is not fatal: the action checks for the capability
+      before it runs and fails with a message naming it, rather than reporting a gate result it
+      could not produce. Pin an exact version when you want the runway to be deliberate.
     required: false
     default: latest
 

@@ -824,6 +824,31 @@ section("action entry point");
   check("action: report survives a failing run", report && report.baseline && report.baseline.status === "new",
     report && report.baseline ? report.baseline.status : "absent");
 
+  // 5b. A cacheproof WITHOUT --baseline must not look like a working gate. The
+  // stub below is the shape of 0.2.0: help that omits the flag, and exit 2 on an
+  // option it does not know — which a caller cannot tell from "your change broke
+  // the cache". The guard has to name the real problem instead.
+  const oldBuild = path.join(tmp, "old-cacheproof.sh");
+  fs.writeFileSync(
+    oldBuild,
+    "#!/usr/bin/env bash\n" +
+      'if [ "$1" = "--help" ]; then echo "cacheproof 0.2.0 — check <a> <b>"; exit 0; fi\n' +
+      'echo "cacheproof: unknown option" >&2\nexit 2\n',
+    { mode: 0o755 },
+  );
+  const stale = runAction({
+    CP_COMMAND: oldBuild,
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "b.json"),
+  });
+  check("action: a build without --baseline exits 2", stale.status === 2, `exit ${stale.status}`);
+  check(
+    "action: names the missing capability, not the user's diff",
+    /does not support --baseline/.test(stale.stderr),
+    stale.stderr.trim(),
+  );
+  check("action: annotates the capability failure", /::error::/.test(stale.stdout), stale.stdout.trim());
+
   // 6. Bad input under the action still exits 2, not 1: cannot-decide never reads as a regression.
   const bad = runAction({ CP_BEFORE: path.join(FIX, "not-json.json"), CP_AFTER: path.join(FIX, "b.json") });
   check("action: bad input exits 2", bad.status === 2, `exit ${bad.status}`);
