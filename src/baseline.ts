@@ -5,12 +5,13 @@
  * The key is the whole design. `(rule, offset)` is the obvious key and it is
  * useless: the offset shifts the moment anyone edits a prompt, so every finding
  * looks new on every legitimate content change and the gate cries wolf until
- * somebody switches it off. This key is `rule` + the changed paths + the
- * *shape* of the changed values, so a timestamp that differs on every call is
- * the same finding tomorrow as it is today, and a genuinely new violation — a
- * uuid where a timestamp used to be — still stands out.
+ * somebody switches it off. This key is `rule` + the changed paths; value
+ * *shapes* are recorded for diagnosis only (they never affect exit codes), so
+ * a timestamp that differs on every call is the same finding tomorrow as it is
+ * today, and a changed shape at a known rule|path still exits 0 by design.
  */
 
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Classification } from "./classify";
@@ -23,7 +24,11 @@ export interface BaselineEntry {
   rule: string;
   /** JSON paths of the changed values inside the cached region, sorted. */
   paths: string[];
-  /** Normalised `before->after` value shapes, sorted. Content-independent. */
+  /**
+   * Normalised `before->after` value shapes, sorted. Recorded for diagnosis
+   * only: shapes do not affect exit codes, and a changed shape at a known
+   * `rule|paths` key exits 0 by design.
+   */
   shapes: string[];
   key: string;
 }
@@ -38,10 +43,10 @@ export interface BaselineFile {
 export type BaselineStatus = "clean" | "known" | "new";
 
 /**
- * Reduce a value to its shape: digits to `#`, lowercase runs to `a`, uppercase
- * runs to `A`, spaces to `_`, punctuation kept. `"2026-12-03T09:15:00Z"` and
- * `"2027-01-01T00:00:00Z"` are both `"####-##-##T##:##:##Z"`, while a uuid is
- * `u` and a long hex id is `h`.
+ * Reduce a value to its shape: digit runs to `#`, lowercase runs to `a`,
+ * uppercase runs to `A`, space runs to `_`, punctuation kept. Both
+ * `"2026-12-03T09:15:00Z"` and `"2027-01-01T00:00:00Z"` reduce to
+ * `"#-#-#A#:#:#A"`, while a uuid is `"u"` and a long hex id is `"h"`.
  */
 export function shapeOf(value: unknown): string {
   if (value === null) return "n";
@@ -64,7 +69,11 @@ export function shapeOf(value: unknown): string {
     if (out.endsWith(token) && token !== char) continue;
     out += token;
   }
-  return out.slice(0, 60);
+  if (out.length <= 60) return out;
+  // Cap long shapes without conflating values past char 60: include the full
+  // normalised length and an 8-char SHA-256 of the full normalised string.
+  const hash = crypto.createHash("sha256").update(out).digest("hex").slice(0, 8);
+  return `${out.slice(0, 44)}..len${out.length}#${hash}`;
 }
 
 /**
