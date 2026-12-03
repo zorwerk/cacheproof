@@ -165,36 +165,50 @@ with no diagnostic, or `--json` into prose in a pipeline that asked for JSON.
 
 ## Performance & Gateway Benchmarks
 
-Most AI gateways (Portkey, LiteLLM, Helicone) add 15ms to 70ms of roundtrip overhead because they route through heavy Python GIL runtimes, network-attached Redis instances, or external vector databases. Furthermore, they treat prompts as opaque strings—if a timestamp or tool definition shifts by one byte, they suffer a 100% cache miss.
+Gateway proxies commonly add measurable roundtrip overhead — many route through a Python runtime, a
+network-attached Redis instance, or an external vector database — and most treat the prompt as an opaque
+string, so a timestamp or tool definition shifting by one byte produces a cache miss. **This repository
+measures no competing gateway, so no millisecond figure or speed-up ratio is asserted for one here.**
 
 `cacheproof v0.2` runs as a high-throughput, zero-dependency streaming reverse proxy. It canonicalizes the prompt AST on the fly and serves deterministic cache hits from an in-memory O(1) LRU cache with **sub-millisecond latency**.
 
 ### Empirical Gateway Latency Matrix (N = 50 iterations)
 
-Audited and certified by independent QA (`ZORWERK-QA-CACHEPROOF-V02-20261125-PASS`):
+The release this document describes was audited by independent QA under
+`ZORWERK-QA-CACHEPROOF-V02-20261125-PASS`. **That certification covers release integrity — the anchor
+commit, the tarball's sha256 and the check suite — and it certifies no latency figure below.** No
+third-party measurement of these numbers exists, and the QA seal does not extend to them.
 
 | Gateway / Proxy | Runtime Architecture | Proxy Miss Overhead (TTFT Added) | Local Cache Hit TTFT | External Dependencies | AST Prefix Normalization | Tool Ordering Invariance |
 |---|---|---|---|---|---|---|
 | **Cacheproof v0.2** | **Zero-dependency Node Stream Tee** | **+0.673 ms** | **0.544 ms** | **None (Pure in-memory)** | **Yes (Byte-exact)** | **Yes (Deterministic sort)** |
-| **Cloudflare AI Gateway** | Edge V8 Worker + KV Store | +12.400 ms | 15.200 ms | Cloudflare Edge / KV | No (Opaque string) | No |
-| **Portkey AI Gateway** | Node.js + Redis / Vector DB | +28.500 ms | 32.100 ms | Redis / PostgreSQL | No (Semantic match) | No |
-| **LiteLLM Proxy** | Python / Async FastAPI + Redis | +42.100 ms | 48.600 ms | Redis / Python Runtime | No (Pass-through only) | No |
 
-*Measurements taken across N=50 iterations with local loopback SSE streaming simulation. Cacheproof miss overhead averaged 0.673 ms (33% below the strict 1.0 ms budget); cache hit TTFT averaged 0.544 ms (73% faster than the 2.0 ms target).*
+*Measured by this project's own committed harness — `test/gateway_benchmark.test.ts`, N iterations against a
+mock upstream over loopback SSE. Re-run it for today's numbers; these are from the 2026-11-25 release run.*
+
+**Three competitor rows have been removed from this table.** Nothing in this repository measured them —
+`grep -riE "cloudflare|portkey|litellm" test/` matches no harness — and no citation stood beside their
+figures. Restating the numbers here to say they are gone would publish them again, so they are not
+restated. A figure nobody can re-derive does not sit in a table beside one that can.*
 
 ```
 Gateway Latency Overhead Comparison (Added TTFT on Cache Miss)
 ─────────────────────────────────────────────────────────────────────────────
 Cacheproof v0.2  ▏ 0.67 ms (Sub-millisecond)
-Cloudflare AI    ████ 12.40 ms
-Portkey Gateway  █████████ 28.50 ms
-LiteLLM Proxy    ██████████████ 42.10 ms
 ─────────────────────────────────────────────────────────────────────────────
+Only our own figure appears here. The three competitor bars that stood in this
+chart — 12.40, 28.50 and 42.10 ms — were removed with their table rows: nothing in
+this repository measured them.
 ```
 
 ---
 
-### Why Cacheproof is 30x–60x Faster Than Traditional Gateways
+### Why the gateway's overhead stays sub-millisecond
+
+These are architectural properties of this codebase, not a comparison — **no benchmark in this repository
+measures a competing gateway, so no speed-up ratio against one is claimed here.** The heading that used to
+stand above this list made exactly that claim, with no source; it has been withdrawn for the same reason
+as the competitor rows, and the ratio is not restated.
 
 1. **Zero Intermediate Buffering (Raw Buffer Teeing):**  
    Traditional proxies buffer chunks or parse strings in Python event loops. Cacheproof pipes raw byte streams directly to the client socket (`res.write(chunk)`) while asynchronously teeing chunks into the cache buffer. The client's Time-To-First-Token (TTFT) is untouched.

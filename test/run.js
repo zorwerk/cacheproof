@@ -1077,6 +1077,48 @@ section("rate fields that nothing reads");
     `now read, remove the excuse: ${staleReasons.join(", ")}`);
 }
 
+section("a performance claim about a third party needs a source");
+
+{
+  // The README carried Cloudflare +12.400 ms, Portkey +28.500 ms and LiteLLM
+  // +42.100 ms under a QA seal that certified release integrity, not latency —
+  // and no harness in this repo ever measured them. A number attributed to a named
+  // competitor is the most expensive kind to get wrong, so it is now gated.
+  const fs = require("fs");
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const VENDORS = /cloudflare|portkey|litellm|helicone/i;
+
+  const offenders = [];
+  readme.split(/\r?\n/).forEach((line, index) => {
+    if (!VENDORS.test(line)) return;
+    // A millisecond magnitude attached to a vendor name.
+    if (/\b\d{1,3}(?:\.\d+)?\s*ms\b/i.test(line)) {
+      const hasSource = /https?:\/\//.test(line);
+      if (!hasSource) offenders.push(`${index + 1}: ${line.trim().slice(0, 110)}`);
+    }
+  });
+  check("no vendor is given a latency figure without a source on the same line",
+    offenders.length === 0, offenders.slice(0, 4).join(" | "));
+
+  // The seal sentence must keep saying what it did NOT certify.
+  const seal = (readme.match(/ZORWERK-QA-CACHEPROOF-V02-[0-9]+-PASS[^\n]*(\n[^\n]*){0,4}/) || [""])[0];
+  check("the QA seal sentence states it certifies no latency figure",
+    /certif(?:y|ies) no latency/i.test(seal), seal.replace(/\s+/g, " ").slice(0, 140));
+
+  // No unsourced speed-up ratio against "traditional gateways".
+  check("no unsourced speed-up ratio is claimed against other gateways",
+    !/\d+\s*x\s*[–-]\s*\d+\s*x\s+faster/i.test(readme),
+    (readme.match(/\d+\s*x\s*[–-]\s*\d+\s*x\s+faster/i) || [""])[0]);
+
+  // Positive controls: the rule must fire on the shapes that shipped.
+  const probe = (text) => text.split(/\r?\n/).filter((line) =>
+    VENDORS.test(line) && /\b\d{1,3}(?:\.\d+)?\s*ms\b/i.test(line) && !/https?:\/\//.test(line)).length;
+  check("the rule catches a vendor row with a bare figure",
+    probe("| **LiteLLM Proxy** | Python | +42.100 ms |") === 1, "did not catch it");
+  check("and accepts the same figure when it carries a source",
+    probe("| **LiteLLM Proxy** | Python | +42.100 ms | https://example.com/bench |") === 0, "rejected a sourced row");
+}
+
 section("a note cannot name a field the row does not carry");
 
 {
