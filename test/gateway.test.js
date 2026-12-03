@@ -247,3 +247,149 @@ describe("Cacheproof Gateway v0.2 Test Suite", () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Savings telemetry. Added 2026-12-03 (card t_09a56ac1) after 0.2.0 shipped a
+// HIT path that claimed "1250 tokens / 680 ms saved" for every model and every
+// prompt, computed from nothing. A missing number is honest; a constant is a lie.
+// ---------------------------------------------------------------------------
+describe("Gateway savings telemetry — no invented numbers", () => {
+  const fs = require("node:fs");
+  const pathMod = require("node:path");
+  const httpMod = require("node:http");
+
+  function startUpstream(bodyFactory) {
+    return new Promise((resolve) => {
+      const server = httpMod.createServer((req, res) => {
+        const chunks = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(bodyFactory(chunks)));
+        });
+      });
+      server.listen(0, "127.0.0.1", () => resolve(server));
+    });
+  }
+
+  function post(port, payload) {
+    return new Promise((resolve, reject) => {
+      const data = Buffer.from(JSON.stringify(payload));
+      const req = httpMod.request(
+        { host: "127.0.0.1", port, path: "/v1/chat/completions", method: "POST",
+          headers: { "content-type": "application/json", "content-length": data.length } },
+        (res) => {
+          const chunks = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () =>
+            resolve({ headers: res.headers, body: Buffer.concat(chunks).toString("utf8") })
+          );
+        }
+      );
+      req.on("error", reject);
+      req.setTimeout(5000, () => reject(new Error("request timed out")));
+      req.write(data);
+      req.end();
+    });
+  }
+
+  function shutdown(...servers) {
+    for (const s of servers) {
+      if (!s) continue;
+      if (typeof s.closeAllConnections === "function") s.closeAllConnections();
+      s.close();
+    }
+  }
+
+  async function withGateway(bodyFactory, fn) {
+    const upstream = await startUpstream(bodyFactory);
+    const gw = createGatewayServer({
+      upstreamUrl: `http://127.0.0.1:${upstream.address().port}`,
+    });
+    await new Promise((r) => gw.listen(0, "127.0.0.1", r));
+    try {
+      return await fn(gw.address().port);
+    } finally {
+      shutdown(gw, upstream);
+    }
+  }
+
+  it("no shipped gateway source carries a hardcoded savings value", () => {
+    const srcDir = pathMod.join(__dirname, "..", "src", "gateway");
+    const offenders = [];
+    for (const f of fs.readdirSync(srcDir).filter((n) => n.endsWith(".ts"))) {
+      const text = fs.readFileSync(pathMod.join(srcDir, f), "utf8");
+      text.split("\n").forEach((line, i) => {
+        if (/["']x-cacheproof-(tokens-saved|latency-saved-ms)["']\s*:\s*["']\s*-?\d/.test(line)) {
+          offenders.push(`${f}:${i + 1}: ${line.trim()}`);
+        }
+      });
+    }
+    assert.deepStrictEqual(
+      offenders, [],
+      `shipped header literal(s) claim a saving nothing measured:\n  ${offenders.join("\n  ")}`
+    );
+  });
+
+  it("derives tokens-saved from the recorded usage block, not a constant", async () => {
+    await withGateway(
+      () => ({
+        id: "chatcmpl-test",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" } }],
+        usage: { prompt_tokens: 400, completion_tokens: 100,
+                 prompt_tokens_details: { cached_tokens: 0 } },
+      }),
+      async (port) => {
+        const payload = { model: "gpt-6.1-sol", temperature: 0,
+                          messages: [{ role: "user", content: "derive me" }] };
+        const miss = await post(port, payload);
+        assert.strictEqual(miss.headers["x-cacheproof-status"], "MISS");
+        const hit = await post(port, payload);
+        assert.strictEqual(hit.headers["x-cacheproof-status"], "HIT");
+        assert.strictEqual(
+          hit.headers["x-cacheproof-tokens-saved"], "500",
+          `HIT claimed ${hit.headers["x-cacheproof-tokens-saved"]} tokens saved; the recorded usage block says 400+100=500`
+        );
+      }
+    );
+  });
+
+  it("keeps gateway HIT and provider cache hit apart on a MISS", async () => {
+    await withGateway(
+      () => ({
+        id: "chatcmpl-test2",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" } }],
+        usage: { prompt_tokens: 900, completion_tokens: 50,
+                 prompt_tokens_details: { cached_tokens: 600 } },
+      }),
+      async (port) => {
+        const payload = { model: "gpt-6.1-sol", temperature: 0,
+                          messages: [{ role: "user", content: "provider hit" }] };
+        const res = await post(port, payload);
+        assert.strictEqual(res.headers["x-cacheproof-status"], "MISS",
+          "the gateway was not hit — the provider was");
+        assert.strictEqual(res.headers["x-cacheproof-provider-cache"], "hit",
+          "provider reported cached_tokens=600; that is the provider's saving, not ours");
+        assert.strictEqual(res.headers["x-cacheproof-tokens-saved"], undefined,
+          "a MISS saved nothing at the gateway level and must not claim a saving");
+      }
+    );
+  });
+
+  it("omits savings headers entirely when the upstream reports no usage", async () => {
+    await withGateway(
+      () => ({ id: "no-usage", choices: [] }),
+      async (port) => {
+        const payload = { model: "gpt-6.1-sol", temperature: 0,
+                          messages: [{ role: "user", content: "no usage" }] };
+        await post(port, payload);
+        const hit = await post(port, payload);
+        assert.strictEqual(hit.headers["x-cacheproof-status"], "HIT");
+        assert.strictEqual(hit.headers["x-cacheproof-tokens-saved"], undefined,
+          "usage was unavailable, so the honest answer is no header, not a placeholder");
+        assert.strictEqual(hit.headers["x-cacheproof-latency-saved-ms"], undefined,
+          "usage was unavailable, so the honest answer is no header, not a placeholder");
+      }
+    );
+  });
+});

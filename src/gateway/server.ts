@@ -2,6 +2,7 @@ import http from "node:http";
 import https from "node:https";
 import crypto from "node:crypto";
 import { URL } from "node:url";
+import { ProviderUsage, applyHitSavingsHeaders, extractUsage } from "./usage";
 
 export interface CacheEntry {
   contentType: string;
@@ -9,6 +10,8 @@ export interface CacheEntry {
   headers: Record<string, string>;
   body: Buffer[]; // Chunked SSE or raw body
   tokens: { prompt: number; completion: number };
+  usage?: ProviderUsage;
+  upstreamMs?: number;
   createdAt: number;
   ttlMs: number;
 }
@@ -131,13 +134,19 @@ export function createGateway(options: GatewayOptions) {
         const cached = cache.get(cacheKey);
         if (cached) {
           const overhead = performance.now() - startTime;
-          res.writeHead(cached.statusCode, {
+          const hitHeaders: Record<string, string> = {
             ...cached.headers,
             "x-cacheproof-status": "HIT",
             "x-cacheproof-key": cacheKey.slice(0, 16),
             "x-cacheproof-overhead-ms": overhead.toFixed(2),
-            "x-cacheproof-latency-saved-ms": "750.0",
-          });
+          };
+          applyHitSavingsHeaders(
+            hitHeaders,
+            cached.usage,
+            cached.upstreamMs,
+            overhead
+          );
+          res.writeHead(cached.statusCode, hitHeaders);
           for (const chunk of cached.body) {
             res.write(chunk);
           }
@@ -179,8 +188,10 @@ export function createGateway(options: GatewayOptions) {
 
           upstreamRes.on("end", () => {
             streamCompleted = true;
+            const upstreamMs = performance.now() - startTime;
             res.end();
             if (isDeterministic && upstreamRes.statusCode === 200) {
+              const usage = extractUsage(Buffer.concat(capturedChunks));
               cache.set(cacheKey, {
                 contentType: String(upstreamRes.headers["content-type"] || "text/event-stream"),
                 statusCode: upstreamRes.statusCode || 200,
@@ -189,6 +200,8 @@ export function createGateway(options: GatewayOptions) {
                 },
                 body: capturedChunks,
                 tokens: { prompt: 0, completion: 0 },
+                usage: usage ?? undefined,
+                upstreamMs,
                 createdAt: Date.now(),
                 ttlMs: 3600_000,
               });

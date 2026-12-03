@@ -464,7 +464,7 @@ section("output");
 const text = run(["check", path.join(hostile, "a.json"), path.join(hostile, "b.json")]);
 check("human output names the first divergence byte", /first divergence: byte \d+/.test(text.stdout));
 check("human output names the rule", /rule volatile-above-breakpoint/.test(text.stdout));
-check("human output prints the pricing date", /Pricing: Nov 2026/.test(text.stdout));
+check("human output prints the pricing date", /Pricing: Dec 2026/.test(text.stdout));
 check("human output states the token estimate is an estimate", /estimated/.test(text.stdout));
 
 const rulesOut = run(["rules"]);

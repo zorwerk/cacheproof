@@ -13,6 +13,7 @@ import * as https from "node:https";
 import { URL } from "node:url";
 import { MemoryLruCache, CacheEntry } from "./lru";
 import { deriveGatewayKey } from "./canonicalize";
+import { applyHitSavingsHeaders, extractUsage, providerCacheLabel } from "./usage";
 
 export interface GatewayOptions {
   port?: number;
@@ -73,7 +74,8 @@ export function createGatewayServer(options: GatewayOptions): http.Server {
       if (derivation.isDeterministic) {
         const cached = cache.get(derivation.key);
         if (cached) {
-          const overheadMs = (performance.now() - startTime).toFixed(2);
+          const overheadNum = performance.now() - startTime;
+          const overheadMs = overheadNum.toFixed(2);
           const responseHeaders: Record<string, string> = {
             ...cached.headers,
             "x-cacheproof-version": "0.2.0",
@@ -82,9 +84,13 @@ export function createGatewayServer(options: GatewayOptions): http.Server {
             "x-cacheproof-model": derivation.model,
             "x-cacheproof-key": derivation.key.slice(0, 16),
             "x-cacheproof-overhead-ms": overheadMs,
-            "x-cacheproof-latency-saved-ms": "680.0",
-            "x-cacheproof-tokens-saved": "1250",
           };
+          applyHitSavingsHeaders(
+            responseHeaders,
+            cached.usage,
+            cached.upstreamMs,
+            overheadNum
+          );
 
           res.writeHead(cached.statusCode, responseHeaders);
 
@@ -117,6 +123,9 @@ export function createGatewayServer(options: GatewayOptions): http.Server {
         },
         (upstreamRes) => {
           const overheadMs = (performance.now() - startTime).toFixed(2);
+          const contentTypeHeader = String(upstreamRes.headers["content-type"] || "");
+          const isStreaming =
+            isStream || contentTypeHeader.toLowerCase().includes("text/event-stream");
           const responseHeaders: Record<string, string | string[] | undefined> = {
             ...upstreamRes.headers,
             "x-cacheproof-version": "0.2.0",
@@ -127,44 +136,74 @@ export function createGatewayServer(options: GatewayOptions): http.Server {
             "x-cacheproof-overhead-ms": overheadMs,
           };
 
-          res.writeHead(upstreamRes.statusCode || 200, responseHeaders);
-
           const capturedChunks: Buffer[] = [];
-
-          // Zero-copy pass-through tee streaming
-          upstreamRes.on("data", (chunk: Buffer) => {
-            res.write(chunk);
-            if (derivation.isDeterministic) {
-              capturedChunks.push(chunk);
-            }
-          });
-
-          upstreamRes.on("end", () => {
-            res.end();
-
-            // Commit to cache if deterministic and 200 OK
+          const commitToCache = (
+            usage: ReturnType<typeof extractUsage>,
+            upstreamMs: number
+          ) => {
             if (
-              derivation.isDeterministic &&
-              upstreamRes.statusCode === 200 &&
-              capturedChunks.length > 0
+              !derivation.isDeterministic ||
+              upstreamRes.statusCode !== 200 ||
+              capturedChunks.length === 0
             ) {
-              const headersToStore: Record<string, string> = {
-                "content-type": String(
-                  upstreamRes.headers["content-type"] ||
-                    (isStream ? "text/event-stream" : "application/json")
-                ),
-              };
-
-              cache.set(derivation.key, {
-                contentType: headersToStore["content-type"] || "application/json",
-                statusCode: 200,
-                headers: headersToStore,
-                body: capturedChunks,
-                createdAt: Date.now(),
-                ttlMs: defaultTtlMs,
-              });
+              return;
             }
-          });
+            const fallbackType = isStreaming ? "text/event-stream" : "application/json";
+            const contentType = String(
+              upstreamRes.headers["content-type"] || fallbackType
+            );
+            cache.set(derivation.key, {
+              contentType,
+              statusCode: 200,
+              headers: { "content-type": contentType },
+              body: capturedChunks,
+              usage: usage ?? undefined,
+              upstreamMs,
+              createdAt: Date.now(),
+              ttlMs: defaultTtlMs,
+            });
+          };
+
+          if (isStreaming) {
+            // Stream SSE pass-through immediately; usage arrives only at end of stream
+            responseHeaders["x-cacheproof-provider-cache"] = "unknown";
+            res.writeHead(upstreamRes.statusCode || 200, responseHeaders);
+
+            upstreamRes.on("data", (chunk: Buffer) => {
+              res.write(chunk);
+              if (derivation.isDeterministic) {
+                capturedChunks.push(chunk);
+              }
+            });
+
+            upstreamRes.on("end", () => {
+              const upstreamMs = performance.now() - startTime;
+              res.end();
+              const usage =
+                capturedChunks.length > 0
+                  ? extractUsage(Buffer.concat(capturedChunks))
+                  : null;
+              commitToCache(usage, upstreamMs);
+            });
+          } else {
+            // Buffer non-streaming response so provider-cache header reflects parsed usage
+            upstreamRes.on("data", (chunk: Buffer) => {
+              capturedChunks.push(chunk);
+            });
+
+            upstreamRes.on("end", () => {
+              const upstreamMs = performance.now() - startTime;
+              const usage = extractUsage(Buffer.concat(capturedChunks));
+              responseHeaders["x-cacheproof-provider-cache"] = providerCacheLabel(usage);
+
+              res.writeHead(upstreamRes.statusCode || 200, responseHeaders);
+              for (const chunk of capturedChunks) {
+                res.write(chunk);
+              }
+              res.end();
+              commitToCache(usage, upstreamMs);
+            });
+          }
         }
       );
 

@@ -1,9 +1,9 @@
 {
-  "as_of": "2026-11",
-  "display": "Pricing: Nov 2026 — Anthropic / OpenAI / DeepSeek public rates",
-  "provenance": "Transcribed from the ratified Zorwerk demand dossier §4.1 (2026-11-03) and the vendors' published pricing pages. Rates change; this file is data, not code, so override it with --rates <file> and keep your own date.",
+  "as_of": "2026-12-03",
+  "display": "Pricing: Dec 2026 \u2014 Anthropic / OpenAI / DeepSeek public rates",
+  "provenance": "Each figure below was read at the vendor's own pricing page on 2026-12-03 and is VERIFIED unless a per-model note says INFERRED. This file is data, not code: rates change, so override it with --rates <file> and keep your own date. Model ids are the vendors' current ids, not aliases.",
   "sources": {
-    "anthropic": "https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching",
+    "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
     "openai": "https://openai.com/api/pricing/",
     "deepseek": "https://api-docs.deepseek.com/quick_start/pricing"
   },
@@ -12,14 +12,15 @@
     "anthropic": {
       "default_model": "claude-3-5-sonnet",
       "cache_mode": "explicit",
-      "note": "Explicit cache_control breakpoints. A miss bills the whole request at the write rate (1.25x input, 5-minute TTL); a hit bills the cached prefix at 0.1x and the tail at input rate.",
+      "note": "Explicit cache_control breakpoints. VERIFIED 2026-12-03: a 5-minute write bills at 1.25x input, a 1-hour write at 2x input, and cache reads/refreshes bill at 0.1x (Opus 5 / Opus 4.x), 0.05x (Opus 5.5 / Sonnet 5.5) or 0.025x (Fable 5.2 / Mythos 5.2) of input. The 5-minute lifetime is the default and is refreshed at no cost each time the cached content is used; the TTL is not ours to set. Default model is left at claude-3-5-sonnet on purpose: changing it would silently move the price for every caller who does not pass --model.",
       "models": {
         "claude-3-5-sonnet": {
           "input_per_mtok": 3.0,
           "cache_write_per_mtok": 3.75,
           "cache_write_multiplier": 1.25,
           "cache_read_per_mtok": 0.3,
-          "cache_read_multiplier": 0.1
+          "cache_read_multiplier": 0.1,
+          "note": "LEGACY id, retained because the test fixtures pin it; not on the vendor page on 2026-12-03"
         },
         "claude-3-5-haiku": {
           "input_per_mtok": 0.8,
@@ -27,6 +28,43 @@
           "cache_write_multiplier": 1.25,
           "cache_read_per_mtok": 0.08,
           "cache_read_multiplier": 0.1
+        },
+        "claude-sonnet-5-5": {
+          "input_per_mtok": 2.0,
+          "cache_write_per_mtok": 2.5,
+          "cache_write_multiplier": 1.25,
+          "cache_read_per_mtok": 0.1,
+          "cache_read_multiplier": 0.05,
+          "cache_write_1h_per_mtok": 4.0,
+          "cache_write_1h_multiplier": 2.0
+        },
+        "claude-opus-5-5": {
+          "input_per_mtok": 4.0,
+          "cache_write_per_mtok": 5.0,
+          "cache_write_multiplier": 1.25,
+          "cache_read_per_mtok": 0.2,
+          "cache_read_multiplier": 0.05,
+          "cache_write_1h_per_mtok": 8.0,
+          "cache_write_1h_multiplier": 2.0
+        },
+        "claude-fable-5-2": {
+          "input_per_mtok": 8.0,
+          "cache_write_per_mtok": 10.0,
+          "cache_write_multiplier": 1.25,
+          "cache_read_per_mtok": 0.2,
+          "cache_read_multiplier": 0.025,
+          "cache_write_1h_per_mtok": 16.0,
+          "cache_write_1h_multiplier": 2.0
+        },
+        "claude-haiku-5-5": {
+          "input_per_mtok": 0.1,
+          "cache_write_per_mtok": 0.125,
+          "cache_write_multiplier": 1.25,
+          "cache_read_per_mtok": 0.01,
+          "cache_read_multiplier": 0.1,
+          "cache_write_1h_per_mtok": 0.2,
+          "cache_write_1h_multiplier": 2.0,
+          "note": "0.10/0.125/0.01 per Mtok for prompts up to 100k tokens; over 100k the vendor lists 0.50/0.625/0.05"
         }
       }
     },
@@ -34,14 +72,39 @@
       "default_model": "gpt-4o",
       "cache_mode": "implicit",
       "implicit_prefix_min_tokens": 1024,
-      "note": "Automatic prefix caching over the longest previously-computed prefix (>= 1024 tokens, 128-token increments). No write fee; a hit bills the cached prefix at the cached-input rate.",
+      "note": "Automatic prefix caching, enabled by default. VERIFIED 2026-12-03: cached input is discounted up to 95% (a 0.05x rate on the current mid model) and cache-write pricing exists as a third input rate \u2014 it is not an additive fee. The per-model write rate is not published on the pricing page, so the entries below use the uncached-input rate as a conservative bound and say so in their note.",
       "models": {
         "gpt-4o": {
           "input_per_mtok": 2.5,
           "cache_write_per_mtok": 0,
           "cache_write_multiplier": 0,
           "cache_read_per_mtok": 1.25,
-          "cache_read_multiplier": 0.5
+          "cache_read_multiplier": 0.5,
+          "note": "LEGACY \u2014 transcribed 2026-11 and not re-verified on 2026-12-03 (the id is not on the vendor page). Retained only because the fixtures pin it; its 0.5x read rate is the old table's error and must not be quoted as current."
+        },
+        "gpt-6.1-sol": {
+          "input_per_mtok": 2.0,
+          "cache_write_per_mtok": 2.0,
+          "cache_write_multiplier": 1.0,
+          "cache_read_per_mtok": 0.1,
+          "cache_read_multiplier": 0.05,
+          "note": "cache_write INFERRED: vendor states a cache-write rate exists but does not publish it per model; uncached-input used as the bound"
+        },
+        "gpt-6-astra": {
+          "input_per_mtok": 10.0,
+          "cache_write_per_mtok": 10.0,
+          "cache_write_multiplier": 1.0,
+          "cache_read_per_mtok": 1.0,
+          "cache_read_multiplier": 0.1,
+          "note": "cache_write INFERRED as above"
+        },
+        "gpt-6-luna": {
+          "input_per_mtok": 0.1,
+          "cache_write_per_mtok": 0.1,
+          "cache_write_multiplier": 1.0,
+          "cache_read_per_mtok": 0.01,
+          "cache_read_multiplier": 0.1,
+          "note": "cache_write INFERRED as above"
         }
       }
     },

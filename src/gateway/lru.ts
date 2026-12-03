@@ -5,12 +5,16 @@
  * Backed by Javascript Map which maintains insertion order for O(1) eviction.
  */
 
+import { ProviderUsage } from "./usage";
+
 export interface CacheEntry {
   contentType: string;
   statusCode: number;
   headers: Record<string, string>;
   body: Buffer[]; // Chunked SSE or raw body buffers
   tokens?: { prompt: number; completion: number };
+  usage?: ProviderUsage;
+  upstreamMs?: number;
   createdAt: number;
   ttlMs: number;
 }
