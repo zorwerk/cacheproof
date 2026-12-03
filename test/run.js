@@ -747,64 +747,58 @@ section("the extrapolated figure names its scope");
     `${priceJson.prefill.hit_cost_usd} vs ${priceJson.hitCost * 100}`);
 }
 
-section("the discount field checks the money field");
+section("the money fields agree with each other");
 
 {
-  // A money field that is present next to a discount field that is silently
-  // absent is worse than both being absent: the first reads as verified and the
-  // second falls back to "no savings" in any consumer that multiplies them. Two
-  // of the six OpenAI rows shipped without cache_read_multiplier, and their
-  // prices were correct — which is precisely why nobody would have looked.
+  // Three numbers price a row: input, cache-write and cache-read per Mtok. A
+  // fourth, cache_read_multiplier, restated the read price as a fraction of
+  // input — and nothing that computes money ever read it, so two rows shipped
+  // without it for weeks while every total stayed correct. It is gone. These
+  // are the three numbers the pricer actually reads, pinned to each other.
   const fs = require("fs");
   const table = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
 
-  // Tolerance: 1e-6 absolute, on dollars per million tokens.
-  //   The values here are <= 15, and the smallest distinction that matters —
-  //   0.05x vs 0.10x, the exact confusion this table shipped once — is ~0.1 in
-  //   the product, five orders of magnitude larger. So 1e-6 absorbs binary float
-  //   error and a four-decimal rounding, and cannot hide a wrong multiplier.
-  //   It is NOT a magic constant: 1e-3 would have let a 0.0333 rounding pass and
-  //   1e-1 would have hidden the whole defect.
-  const TOLERANCE = 1e-6;
+  // A row must price all three quantities, and a cache hit must cost less than
+  // fresh input: that is the claim the tool exists to make, so a row where it
+  // does not hold is a wrong row rather than a rounding difference.
+  const priceProblem = (row) => {
+    for (const field of ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok"]) {
+      const value = row[field];
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        return `${field} is ${JSON.stringify(value)}, not a price`;
+      }
+    }
+    if (!(row.input_per_mtok > 0)) return `input_per_mtok is ${row.input_per_mtok}, not a positive price`;
+    if (row.cache_read_per_mtok < 0) return `cache_read_per_mtok is negative`;
+    if (row.cache_read_per_mtok >= row.input_per_mtok) {
+      return `cache_read_per_mtok (${row.cache_read_per_mtok}) is not below input (${row.input_per_mtok})`;
+    }
+    return null;
+  };
 
   const problems = [];
   for (const [vendor, provider] of Object.entries(table.providers)) {
     for (const [model, row] of Object.entries(provider.models)) {
-      const mult = row.cache_read_multiplier;
-      if (mult === undefined || mult === null) {
-        problems.push(`${vendor}|${model}|cache_read_multiplier is missing (implied ${(row.cache_read_per_mtok / row.input_per_mtok).toFixed(6)})`);
-        continue;
-      }
-      if (typeof mult !== "number") {
-        problems.push(`${vendor}|${model}|cache_read_multiplier is ${JSON.stringify(mult)}, not a number`);
-        continue;
-      }
-      const expected = row.input_per_mtok * mult;
-      const drift = Math.abs(row.cache_read_per_mtok - expected);
-      if (drift > TOLERANCE) {
-        problems.push(`${vendor}|${model}|cache_read_per_mtok is ${row.cache_read_per_mtok} but input x multiplier is ${expected.toFixed(8)} (drift ${drift.toExponential(2)} > ${TOLERANCE})`);
-      }
+      const problem = priceProblem(row);
+      if (problem) problems.push(`${vendor}|${model}|${problem}`);
     }
   }
-  check("every rate row carries the discount field, and the two fields agree",
+  check("every rate row prices input, cache-write and cache-read, and a hit is cheaper than a miss",
     problems.length === 0, problems.slice(0, 6).join(" | "));
 
-  // Positive controls: the two shapes this card exists for must be catchable.
-  const probe = (row) => {
-    const mult = row.cache_read_multiplier;
-    if (mult === undefined) return "missing";
-    return Math.abs(row.cache_read_per_mtok - row.input_per_mtok * mult) > TOLERANCE ? "disagree" : "ok";
-  };
-  check("the check catches a missing multiplier",
-    probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1 }) === "missing",
-    probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1 }));
-  check("the check catches a multiplier that disagrees with the price",
-    probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1, cache_read_multiplier: 0.1 }) === "disagree",
-    probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1, cache_read_multiplier: 0.1 }));
-  check("the check catches the 0.05 vs 0.1 confusion specifically",
-    probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1, cache_read_multiplier: 0.05 }) === "ok"
-      && probe({ input_per_mtok: 2, cache_read_per_mtok: 0.1, cache_read_multiplier: 0.1 }) === "disagree",
-    "this is the pair that shipped wrong once");
+  // Positive controls: the shapes this check exists for must be catchable. The
+  // first is the state the table was actually in — a row carrying the retired
+  // multiplier and no read price, which every total survived because nothing
+  // read the multiplier either.
+  check("the check catches a row that states only a multiplier and no cached-read price",
+    priceProblem({ input_per_mtok: 2, cache_write_per_mtok: 2.5, cache_read_multiplier: 0.1 }) !== null,
+    "a multiple is not a price");
+  check("the check catches a cached-read price that is not a discount",
+    /not below input/.test(String(priceProblem({ input_per_mtok: 2, cache_write_per_mtok: 2.5, cache_read_per_mtok: 2 }))),
+    String(priceProblem({ input_per_mtok: 2, cache_write_per_mtok: 2.5, cache_read_per_mtok: 2 })));
+  check("the check catches a missing input price",
+    priceProblem({ cache_write_per_mtok: 2.5, cache_read_per_mtok: 0.1 }) !== null,
+    "input is what the other two are relative to");
 }
 
 section("rate provenance is a rule the data can fail");
@@ -834,7 +828,7 @@ section("rate provenance is a rule the data can fail");
   // while its read multiplier is arithmetic.
   const PRINTED = {
     anthropic: ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok", "output_per_mtok",
-      "cache_write_multiplier", "cache_read_multiplier", "cache_write_1h_per_mtok", "cache_write_1h_multiplier"],
+      "cache_write_multiplier", "cache_write_1h_per_mtok", "cache_write_1h_multiplier"],
     openai: ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok", "cache_write_12h_per_mtok", "output_per_mtok"],
     deepseek: ["input_per_mtok", "cache_write_per_mtok", "cache_write_multiplier", "cache_read_per_mtok", "output_per_mtok",
       "offpeak_input_per_mtok", "offpeak_cache_read_per_mtok", "offpeak_output_per_mtok"],
