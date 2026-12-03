@@ -4,7 +4,7 @@
   "provenance": "Each figure below was read at the vendor's own pricing page on 2026-12-03 and is VERIFIED unless a per-model note says INFERRED. This file is data, not code: rates change, so override it with --rates <file> and keep your own date. Model ids are the vendors' current ids, not aliases.",
   "sources": {
     "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
-    "openai": "https://openai.com/api/pricing/",
+    "openai": "https://developers.openai.com/api/docs/pricing",
     "deepseek": "https://api-docs.deepseek.com/quick_start/pricing"
   },
   "units": "USD per 1,000,000 tokens",
@@ -181,7 +181,7 @@
       "default_model": "gpt-4o",
       "cache_mode": "implicit",
       "implicit_prefix_min_tokens": 1024,
-      "note": "Automatic prefix caching, enabled by default. VERIFIED 2026-12-03: cached input is discounted up to 95% (a 0.05x rate on the current mid model) and cache-write pricing exists as a third input rate \u2014 it is not an additive fee. The per-model write rate is not published on the pricing page, so the entries below use the uncached-input rate as a conservative bound and say so in their note.",
+      "note": "Automatic prefix caching, enabled by default. VERIFIED 2026-12-03 at the API docs pricing page, which publishes prompt-caching rates in their own columns: **cached input**, **30m write** and **12h write** per model. Cached input runs 0.05x-0.10x of input; the 30m write is 1.25x input and the 12h write 2.5x input. A cache write is not an additive fee - an input token bills at exactly one of uncached-input, cached-input or write rate. This table stores the 30m write as cache_write_per_mtok and records the 12h write per row.",
       "models": {
         "gpt-4o": {
           "input_per_mtok": 2.5,
@@ -189,31 +189,51 @@
           "cache_write_multiplier": 0,
           "cache_read_per_mtok": 1.25,
           "cache_read_multiplier": 0.5,
-          "note": "LEGACY \u2014 transcribed 2026-11 and not re-verified on 2026-12-03 (the id is not on the vendor page). Retained only because the fixtures pin it; its 0.5x read rate is the old table's error and must not be quoted as current."
+          "note": "LEGACY - transcribed 2026-11 and not re-verified on 2026-12-03 (the id is not on the vendor page). Retained only because the fixtures pin it; its 0.5x read rate is the old table's error and must not be quoted as current."
         },
         "gpt-6.1-sol": {
           "input_per_mtok": 2.0,
-          "cache_write_per_mtok": 2.0,
-          "cache_write_multiplier": 1.0,
+          "cache_write_per_mtok": 2.5,
+          "cache_write_multiplier": 1.25,
           "cache_read_per_mtok": 0.1,
           "cache_read_multiplier": 0.05,
-          "note": "cache_write INFERRED: vendor states a cache-write rate exists but does not publish it per model; uncached-input used as the bound"
+          "cache_write_12h_per_mtok": 5.0,
+          "output_per_mtok": 10.0
         },
         "gpt-6-astra": {
           "input_per_mtok": 10.0,
-          "cache_write_per_mtok": 10.0,
-          "cache_write_multiplier": 1.0,
+          "cache_write_per_mtok": 12.5,
+          "cache_write_multiplier": 1.25,
           "cache_read_per_mtok": 1.0,
           "cache_read_multiplier": 0.1,
-          "note": "cache_write INFERRED as above"
+          "cache_write_12h_per_mtok": 25.0,
+          "output_per_mtok": 50.0
         },
         "gpt-6-luna": {
           "input_per_mtok": 0.1,
-          "cache_write_per_mtok": 0.1,
-          "cache_write_multiplier": 1.0,
+          "cache_write_per_mtok": 0.125,
+          "cache_write_multiplier": 1.25,
           "cache_read_per_mtok": 0.01,
           "cache_read_multiplier": 0.1,
-          "note": "cache_write INFERRED as above"
+          "cache_write_12h_per_mtok": 0.25,
+          "note": "cache_write DERIVED: the Standard tier table does not list this id, and the marketing page lists it without a write column. 0.125 = 1.25x its published input, the multiplier the vendor publishes for every model it does list. Verified as a derivation, not quoted as a column value.",
+          "output_per_mtok": 0.5
+        },
+        "gpt-6.2-sol": {
+          "input_per_mtok": 2.0,
+          "cache_read_per_mtok": 0.1,
+          "cache_write_per_mtok": 2.5,
+          "cache_write_multiplier": 1.25,
+          "cache_write_12h_per_mtok": 5.0,
+          "output_per_mtok": 10.0
+        },
+        "gpt-6.2-astra": {
+          "input_per_mtok": 8.0,
+          "cache_read_per_mtok": 0.4,
+          "cache_write_per_mtok": 10.0,
+          "cache_write_multiplier": 1.25,
+          "cache_write_12h_per_mtok": 20.0,
+          "output_per_mtok": 40.0
         }
       }
     },
