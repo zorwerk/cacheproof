@@ -173,17 +173,25 @@ Every request through the gateway exposes transparent microsecond-level telemetr
 
 ```http
 HTTP/1.1 200 OK
-Content-Type: text/event-stream
+Content-Type: application/json
 x-cacheproof-version: 0.2.0
 x-cacheproof-status: HIT
 x-cacheproof-provider: openai
-x-cacheproof-model: gpt-4o
+x-cacheproof-model: gpt-6.1-sol
 x-cacheproof-key: ec95d6814eefa39f
 x-cacheproof-overhead-ms: 0.15
-x-cacheproof-latency-saved-ms: 680.0
-x-cacheproof-tokens-saved: 1250
+x-cacheproof-tokens-saved: 8554
+x-cacheproof-tokens-saved-basis: recorded-upstream-usage
+x-cacheproof-provider-cache: miss
+x-cacheproof-latency-saved-ms: 13.7
 Connection: keep-alive
 ```
+
+**`x-cacheproof-tokens-saved` is the size of the response we did not re-fetch — it is not a cache saving.** It is `prompt_tokens + completion_tokens` of the upstream response, read from that response's own `usage` block when it was first fetched (hence `x-cacheproof-tokens-saved-basis: recorded-upstream-usage`). It tells you how much work the gateway spared you; it does **not** tell you how many of those tokens the provider would have billed at its cached rate, so it must not be read as money. For money, run `cacheproof check`/`diff` on the two payloads — that is where miss and hit cost are computed from the rate table.
+
+**`x-cacheproof-provider-cache` describes the upstream call as it was recorded, not the request in front of you.** `hit` means the provider reported cache reads on the call we stored, `miss` means it reported none, `unknown` means it returned no usage block at all. So a gateway `HIT` with `provider-cache: hit` means both caches worked; a gateway `MISS` with `provider-cache: hit` means the provider's cache worked and ours did not. The two are never summed — one is our saving and one is theirs.
+
+Both headers, and `x-cacheproof-latency-saved-ms`, are **omitted entirely** when nothing could be measured for that response. A missing number is honest; a constant is a lie.
 
 ---
 
