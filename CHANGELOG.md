@@ -2,7 +2,10 @@
 
 All notable changes to `cacheproof` will be documented in this file.
 
-## Unreleased
+## 0.3.0 — 2026-12-03
+
+### Not in this release
+- **`cache_read_multiplier` is still present in the rate table.** A follow-up branch removes it as a field the pricer never read; that change is not certified, so it is not in this cut. Every row carries a correct value and the suite cross-checks it against the price, so the table is coherent as shipped.
 
 ### Added
 - **`--write-baseline` / `--baseline` / `--fail-on-new-miss`:** record the misses you already have, then fail a run only on a finding the baseline has never seen. Keyed on rule + changed paths, never on the byte offset, so ordinary prompt edits do not resurrect every old finding. Known findings exit 0 and say so; new ones exit 1; cannot-decide still exits 2.
