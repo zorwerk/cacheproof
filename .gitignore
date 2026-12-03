@@ -4,3 +4,7 @@ dist/
 .DS_Store
 *.tgz
 
+
+# Written by the GitHub Action and by local action-run.sh tests
+cacheproof-report.json
+.cacheproof-baseline.json
