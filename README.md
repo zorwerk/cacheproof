@@ -21,6 +21,9 @@ Offline. Zero runtime dependencies. No API key, no network, no telemetry, no pro
 >
 > <!-- cacheproof-examples: min=0.3.0 verified=0.3.0 date=2026-12-03 expect-on-verified=not-exit2 -->
 
+**The example below exits `1` on purpose.** It finds a real miss — a timestamp inside the cached prefix —
+which is the gate doing its job. A `1` here is the tool working, not a failure.
+
 ```
 $ cacheproof check samples/008.json samples/009.json --calls 18420 --model claude-sonnet-5-5
 cacheproof 0.3.0 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
