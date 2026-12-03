@@ -344,7 +344,8 @@ Options
   --model <name>                         default: the provider's default in rates.json
   --rates <file>                         replace the rate table (data, not code)
   --max-miss-multiple <n>                default 1.0; exit 1 when the miss multiple exceeds it
-  --calls <n>                            show the extrapolated bill as well
+  --calls <n>                            also show the extrapolated PREFILL cost
+                                         (output tokens are never priced)
   --json                                 machine-readable output
   --write-baseline <file>                record this run's findings as the known set
   --baseline <file>                      compare this run against a recorded baseline

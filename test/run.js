@@ -661,6 +661,42 @@ if (headline) {
 }
 
 // ------------------------------------------------------------ gateway v0.2
+section("the extrapolated figure names its scope");
+
+{
+  // --calls used to print "at N calls: …", which reads as a bill while pricing
+  // prefill only — output is never computed, and output is usually the larger
+  // half. The noun has to carry the boundary, and the JSON has to be unable to
+  // inherit the old ambiguity.
+  const FIX = path.join(ROOT, "test", "baseline-fixtures");
+  const human = run(["check", path.join(FIX, "a.json"), path.join(FIX, "b.json"), "--calls", "1000"]);
+
+  check("the figure is named prefill", /prefill cost at 1000 calls/.test(human.stdout),
+    human.stdout.split("\n").find((l) => l.includes("calls")));
+  check("and never the bare noun it replaced", !/^\s+at 1000 calls:/m.test(human.stdout),
+    human.stdout.split("\n").find((l) => /^\s+at 1000 calls:/.test(l)) || "none");
+  check("the omission is stated, not implied", /output tokens are not included/.test(human.stdout),
+    human.stdout.split("\n").find((l) => l.includes("output tokens")) || "no line");
+  check("and the reason is given", /assumption we did not measure/.test(human.stdout), "no reason");
+  check("--calls 1 prints no extrapolation at all", !/prefill cost at 1 calls/.test(
+    run(["check", path.join(FIX, "a.json"), path.join(FIX, "b.json")]).stdout), "printed for one call");
+
+  const asJson = run(["check", path.join(FIX, "a.json"), path.join(FIX, "b.json"), "--calls", "1000", "--json"]);
+  let doc = null;
+  try { doc = JSON.parse(asJson.stdout); } catch { doc = null; }
+  check("--json carries a prefill object", doc && doc.prefill && typeof doc.prefill === "object",
+    doc && doc.prefill ? "present" : "absent");
+  check("it says output is not included", doc && doc.prefill.includes_output_tokens === false,
+    doc && doc.prefill ? String(doc.prefill.includes_output_tokens) : "absent");
+  check("its costs are numbers", doc && typeof doc.prefill.hit_cost_usd === "number"
+    && typeof doc.prefill.miss_cost_usd === "number", doc && doc.prefill ? "checked" : "absent");
+  check("hit cost per 1000 calls matches the human figure",
+    doc && Math.abs(doc.prefill.hit_cost_usd - doc.price.hit_cost_usd * 1000) < 5e-7,
+    doc ? `${doc.prefill.hit_cost_usd} vs ${(doc.price.hit_cost_usd * 1000).toFixed(6)}` : "absent");
+  check("the raw --calls input is still reported", doc && doc.calls === 1000,
+    doc ? String(doc.calls) : "absent");
+}
+
 section("model id resolution");
 
 {

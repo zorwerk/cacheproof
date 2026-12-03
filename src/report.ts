@@ -3,6 +3,15 @@ import { Classification, RULE_DESCRIPTIONS } from "./classify";
 import { Price, RateTable, formatMultiple, formatUsd } from "./price";
 import { Provider } from "./ingest";
 
+/**
+ * Printed wherever an extrapolated figure appears. Output tokens are never
+ * priced, so the figure is prefill only; saying so is the difference between a
+ * scoped number and a number that gets quoted as monthly spend.
+ */
+const OMIT_LINE =
+  "  output tokens are not included — a captured request carries no completion, " +
+  "so any output figure would rest on an assumption we did not measure";
+
 export interface ReportContext {
   version: string;
   provider: Provider;
@@ -113,10 +122,15 @@ export function renderHuman(ctx: ReportContext): string {
         `with no error and no log line`,
     );
     if (ctx.calls > 1) {
+      // "at N calls" read as a bill. It is a PREFILL bill: output is never priced,
+      // and output is usually the larger half of one. Name the scope, then say what
+      // is missing — a figure that names its boundary is worth more than one that
+      // quietly absorbs an assumption.
       lines.push(
-        `  at ${ctx.calls} calls: ${formatUsd(p.hitCost * ctx.calls)} with the cache vs ` +
+        `  prefill cost at ${ctx.calls} calls: ${formatUsd(p.hitCost * ctx.calls)} with the cache vs ` +
           `${formatUsd(p.missCost * ctx.calls)} without`,
       );
+      lines.push(`${OMIT_LINE}`);
     }
   } else {
     lines.push(
@@ -128,9 +142,11 @@ export function renderHuman(ctx: ReportContext): string {
     );
     if (ctx.calls > 1) {
       lines.push(
-        `  at ${ctx.calls} calls: ${formatUsd(p.missCost * ctx.calls)} vs ${formatUsd(p.hitCost * ctx.calls)} ` +
+        `  prefill cost at ${ctx.calls} calls: ${formatUsd(p.missCost * ctx.calls)} vs ` +
+          `${formatUsd(p.hitCost * ctx.calls)} ` +
           `(burning ${formatUsd((p.missCost - p.hitCost) * ctx.calls)})`,
       );
+      lines.push(`${OMIT_LINE}`);
     }
   }
   lines.push("");
@@ -181,6 +197,13 @@ export function renderJson(ctx: ReportContext): string {
         token_estimate: "canonical_bytes/4 — cacheproof ships no tokeniser",
       },
       calls: ctx.calls,
+      prefill: {
+        calls: ctx.calls,
+        hit_cost_usd: ctx.price.hitCost * ctx.calls,
+        miss_cost_usd: ctx.price.missCost * ctx.calls,
+        includes_output_tokens: false,
+        scope: "prefill only — a captured request carries no completion, so output cost is not computed",
+      },
       gate: { max_miss_multiple: ctx.maxMissMultiple, exit: ctx.exitCode },
       clean: ctx.clean,
       notes: ctx.notes,

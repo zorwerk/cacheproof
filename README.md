@@ -116,7 +116,8 @@ a client configured with `base_url = https://api.openai.com/v1` posting `/chat/c
 the prefix is not doubled.
 
 Options: `--provider anthropic|openai|deepseek` · `--model <name>` · `--rates <file>` ·
-`--max-miss-multiple <n>` (default 1.0) · `--calls <n>` · `--json` · `--port <n>` · `--upstream <url>` ·
+`--max-miss-multiple <n>` (default 1.0) · `--calls <n>` (prefill cost only — see below) · `--json` ·
+`--port <n>` · `--upstream <url>` ·
 `--baseline <file>` · `--write-baseline <file>` · `--fail-on-new-miss`.
 
 ### Provider headers, and what the gateway does with them
