@@ -1,7 +1,7 @@
 {
   "as_of": "2026-12-03",
   "display": "Pricing: Dec 2026 \u2014 Anthropic / OpenAI / DeepSeek public rates",
-  "provenance": "Every row carries a machine-readable `provenance` field, and every claim in this file is checked by `npm test` rather than by reading it.\n  provenance: \"verified\" \u2014 every figure in the row was read at the vendor's own pricing page on 2026-12-03.\n  provenance: \"legacy\"   \u2014 the id is not on the vendor page; the row is kept so a historical capture still prices at the rate it was billed, and it must not be quoted as current.\n  inferred_fields: [...]  \u2014 named fields whose value is DERIVED from the vendor's own published multiple (e.g. a 1.25x write rate applied to a published input) rather than quoted. The token INFERRED appears in that row's note next to the field it applies to.\nThe test fails, naming vendor|model|field, when a row has no provenance, carries one outside this vocabulary, is marked legacy without saying so in its note, says it is not on the vendor page while claiming verified, or names an inferred field that does not exist. This file is data, not code: rates change, so override it with --rates <file> and keep your own date.",
+  "provenance": "Every row carries a machine-readable `provenance` field, and every claim in this file is checked by `npm test` rather than by reading it.\n  provenance: \"verified\" \u2014 every figure in the row was read at the vendor's own pricing page on 2026-12-03.\n  provenance: \"legacy\"   \u2014 the id is not on the vendor page; the row is kept so a historical capture still prices at the rate it was billed, and it must not be quoted as current.\n  inferred_fields: [...]  \u2014 a field appears here when its value is not printed on the named page, even if it is arithmetic over printed values; values printed on the page never appear here, and each listed field is named in the row's note as INFERRED (<field>) with the arithmetic that produced it.\nThe test fails, naming vendor|model|field, when a row has no provenance, carries one outside this vocabulary, is marked legacy without saying so in its note, says it is not on the vendor page while claiming verified, or names an inferred field that does not exist, labels as inferred a value the named page prints, or leaves unlabelled a value that page does not print. This file is data, not code: rates change, so override it with --rates <file> and keep your own date.",
   "sources": {
     "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
     "openai": "https://developers.openai.com/api/docs/pricing",
@@ -224,12 +224,13 @@
           "cache_read_multiplier": 0.05,
           "cache_write_12h_per_mtok": 5.0,
           "output_per_mtok": 10.0,
-          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier). Still current \u2014 gpt-6.2-sol is a separate model, not a successor that retires this one. INFERRED (cache_read_multiplier): the vendor publishes dollar columns, not a multiple, so the ratio is arithmetic between two quoted prices.",
+          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier). Still current \u2014 gpt-6.2-sol is a separate model, not a successor that retires this one. INFERRED (cache_read_multiplier): the vendor publishes dollar columns, not a multiple, so the ratio is arithmetic between two quoted prices. INFERRED (cache_write_multiplier): 1.25x is likewise the arithmetic between the quoted input and 30m-write columns, not a multiple the page prints.",
           "aliases": [
             "gpt-6-1-sol"
           ],
           "provenance": "verified",
           "inferred_fields": [
+            "cache_write_multiplier",
             "cache_read_multiplier"
           ]
         },
@@ -243,9 +244,10 @@
           "output_per_mtok": 50.0,
           "provenance": "verified",
           "inferred_fields": [
+            "cache_write_multiplier",
             "cache_read_multiplier"
           ],
-          "note": "INFERRED (cache_read_multiplier): the vendor publishes dollar columns, not a multiple, so the ratio is arithmetic between two quoted prices."
+          "note": "INFERRED (cache_read_multiplier): the vendor publishes dollar columns, not a multiple, so the ratio is arithmetic between two quoted prices. INFERRED (cache_write_multiplier): 1.25x is likewise the arithmetic between the quoted input and 30m-write columns, not a multiple the page prints."
         },
         "gpt-6-luna": {
           "input_per_mtok": 0.1,
@@ -254,11 +256,11 @@
           "cache_read_per_mtok": 0.01,
           "cache_read_multiplier": 0.1,
           "cache_write_12h_per_mtok": 0.25,
-          "note": "VERIFIED 2026-12-03. The marketing page lists this id at $0.10 input / $0.01 cached / $0.50 output with no write column; the API docs pricing page carries its write columns in the Flex tier table ($0.0625 30m, $0.125 12h), and Standard is exactly twice Flex, so the Standard 30m write is $0.125 \u2014 1.25x its input, the same multiplier as every other row. Quoted from the vendor's tables, not invented, and the arithmetic that lifts Flex to Standard is stated so it can be checked. The write rate is INFERRED (cache_write_per_mtok): the Standard tier table does not list this id, so $0.125 is the vendor's published 1.25x multiple applied to its published input. Every other figure in this row is quoted.",
+          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier). That table lists this id itself \u2014 gpt-6-luna, $0.10 input, $0.50 output, $0.01 cached input, $0.125 30m write, $0.25 12h write \u2014 so every dollar figure in this row is quoted from its columns and none is derived. INFERRED (cache_write_multiplier): 1.25x is the arithmetic between the quoted $0.10 input and $0.125 30m-write columns, not a multiple the page prints. INFERRED (cache_read_multiplier): 0.1x is likewise $0.01/$0.10 over the same table.",
           "output_per_mtok": 0.5,
           "provenance": "verified",
           "inferred_fields": [
-            "cache_write_per_mtok",
+            "cache_write_multiplier",
             "cache_read_multiplier"
           ]
         },
@@ -275,9 +277,10 @@
           "provenance": "verified",
           "cache_read_multiplier": 0.05,
           "inferred_fields": [
+            "cache_write_multiplier",
             "cache_read_multiplier"
           ],
-          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier): $2.00 input, $0.10 cached input, both quoted from the same table. INFERRED (cache_read_multiplier): the vendor publishes these as dollar columns, not as a multiple, so 0.05x is the arithmetic between two published figures rather than a figure the page states."
+          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier): $2.00 input, $0.10 cached input, both quoted from the same table. INFERRED (cache_read_multiplier): the vendor publishes these as dollar columns, not as a multiple, so 0.05x is the arithmetic between two published figures rather than a figure the page states. INFERRED (cache_write_multiplier): 1.25x is likewise the arithmetic between the quoted input and 30m-write columns, not a printed multiple."
         },
         "gpt-6.2-astra": {
           "input_per_mtok": 8.0,
@@ -289,9 +292,10 @@
           "provenance": "verified",
           "cache_read_multiplier": 0.05,
           "inferred_fields": [
+            "cache_write_multiplier",
             "cache_read_multiplier"
           ],
-          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier): $8.00 input, $0.40 cached input, both quoted from the same table. INFERRED (cache_read_multiplier): the vendor publishes these as dollar columns, not as a multiple, so 0.05x is the arithmetic between two published figures rather than a figure the page states."
+          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/pricing (Standard tier): $8.00 input, $0.40 cached input, both quoted from the same table. INFERRED (cache_read_multiplier): the vendor publishes these as dollar columns, not as a multiple, so 0.05x is the arithmetic between two published figures rather than a figure the page states. INFERRED (cache_write_multiplier): 1.25x is likewise the arithmetic between the quoted input and 30m-write columns, not a printed multiple."
         }
       }
     },
@@ -316,7 +320,11 @@
             "deepseek-v4.1-flash",
             "deepseek-v4-1-flash"
           ],
-          "provenance": "verified"
+          "provenance": "verified",
+          "inferred_fields": [
+            "cache_read_multiplier"
+          ],
+          "note": "VERIFIED 2026-12-03 at api-docs.deepseek.com/quick_start/pricing (peak rates; the write rate is the input rate because the vendor charges no write fee). INFERRED (cache_read_multiplier): the vendor prints dollar rates, not a multiple, so 0.02x is 0.006/0.30 \u2014 arithmetic between two quoted prices."
         },
         "deepseek-v4-pro": {
           "input_per_mtok": 1.32,
@@ -333,7 +341,11 @@
             "deepseek-v4.1-pro",
             "deepseek-v4-1-pro"
           ],
-          "provenance": "verified"
+          "provenance": "verified",
+          "inferred_fields": [
+            "cache_read_multiplier"
+          ],
+          "note": "VERIFIED 2026-12-03 at api-docs.deepseek.com/quick_start/pricing (peak rates; the write rate is the input rate because the vendor charges no write fee). INFERRED (cache_read_multiplier): the vendor prints dollar rates, not a multiple, so 0.033333x is 0.044/1.32 \u2014 arithmetic between two quoted prices."
         },
         "deepseek-v2.5": {
           "input_per_mtok": 0.14,

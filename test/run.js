@@ -820,6 +820,30 @@ section("rate provenance is a rule the data can fail");
   const ALLOWED = new Set(["verified", "legacy"]);
   const bad = [];
 
+  // The header's definition, as data: a price field is either printed as a number
+  // on the vendor's own page — then it must never appear in inferred_fields — or
+  // it is derived from printed values, and then it must always appear there, with
+  // the arithmetic named in the note. This table lists what each vendor prints;
+  // anything price-shaped outside it (bar a "not published" zero) is derived.
+  //
+  // Anthropic states its multiples in words (1.25x write, 2x 1h write, and the
+  // 0.1x / 0.05x / 0.025x read rates), so its multiplier fields are printed.
+  // OpenAI publishes dollar columns only (input, output, cached input, 30m write,
+  // 12h write), so every multiplier there is arithmetic. DeepSeek prints dollar
+  // rates and states it charges no write fee — which prints the 1.0x write rate —
+  // while its read multiplier is arithmetic.
+  const PRINTED = {
+    anthropic: ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok", "output_per_mtok",
+      "cache_write_multiplier", "cache_read_multiplier", "cache_write_1h_per_mtok", "cache_write_1h_multiplier"],
+    openai: ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok", "cache_write_12h_per_mtok", "output_per_mtok"],
+    deepseek: ["input_per_mtok", "cache_write_per_mtok", "cache_write_multiplier", "cache_read_per_mtok", "output_per_mtok",
+      "offpeak_input_per_mtok", "offpeak_cache_read_per_mtok", "offpeak_output_per_mtok"],
+  };
+  const PRICE_FIELD = /_per_mtok$|_multiplier$/;
+  const isNotPublished = (row, field) => row[field] === 0 && /not published/i.test(String(row.note || ""));
+  const derivedFields = (row, vendor) =>
+    Object.keys(row).filter((f) => PRICE_FIELD.test(f) && !(PRINTED[vendor] || []).includes(f) && !isNotPublished(row, f));
+
   for (const [vendor, provider] of Object.entries(table.providers)) {
     for (const [model, row] of Object.entries(provider.models)) {
       const where = (field) => `${vendor}|${model}|${field}`;
@@ -844,8 +868,24 @@ section("rate provenance is a rule the data can fail");
         if (!/INFERRED/.test(note)) {
           bad.push(`${where("note")} has inferred_fields but never uses the token INFERRED`);
         }
+        if ((PRINTED[vendor] || []).includes(field)) {
+          bad.push(`${where("inferred_fields")} calls "${field}" inferred, but the ${vendor} page prints it — printed values never appear here`);
+        }
+        if (!note.includes(`INFERRED (${field})`)) {
+          bad.push(`${where("note")} lists "${field}" as inferred but never names it as INFERRED (${field})`);
+        }
         if (prov === "legacy") {
           bad.push(`${where("inferred_fields")} is pointless on a legacy row — the whole row is unverified`);
+        }
+      }
+      // Completeness: a verified row may not leave a derived price field unlabelled,
+      // or a reader would take a computed figure for a quoted one.
+      if (prov === "verified") {
+        const labelled = new Set(row.inferred_fields || []);
+        for (const field of derivedFields(row, vendor)) {
+          if (!labelled.has(field)) {
+            bad.push(`${where("inferred_fields")} omits "${field}", which the ${vendor} page does not print`);
+          }
         }
       }
     }
@@ -854,14 +894,22 @@ section("rate provenance is a rule the data can fail");
     bad.length === 0, bad.slice(0, 6).join(" | "));
 
   // Positive controls: the rule must be able to fire on each shape it governs.
-  const probe = (row) => {
+  const probe = (row, vendor = "openai") => {
     const note = String(row.note || "");
     const saysAbsent = /not on the vendor page|not re-verified/i.test(note);
     if (row.provenance === undefined) return "missing";
     if (!ALLOWED.has(row.provenance)) return "vocabulary";
     if (row.provenance === "legacy" && !saysAbsent) return "legacy-silent";
     if (row.provenance === "verified" && saysAbsent) return "verified-but-absent";
-    for (const f of row.inferred_fields || []) if (!Object.prototype.hasOwnProperty.call(row, f)) return "phantom-field";
+    for (const f of row.inferred_fields || []) {
+      if (!Object.prototype.hasOwnProperty.call(row, f)) return "phantom-field";
+      if ((PRINTED[vendor] || []).includes(f)) return "printed-labelled";
+      if (!note.includes(`INFERRED (${f})`)) return "unattributed-inference";
+    }
+    if (row.provenance === "verified") {
+      const labelled = new Set(row.inferred_fields || []);
+      for (const f of derivedFields(row, vendor)) if (!labelled.has(f)) return "derived-unlabelled";
+    }
     return "ok";
   };
   check("the rule catches a row with no provenance", probe({ note: "" }) === "missing", probe({ note: "" }));
@@ -874,14 +922,44 @@ section("rate provenance is a rule the data can fail");
     probe({ provenance: "verified", note: "not on the vendor page on 2026-12-03" }) === "verified-but-absent",
     probe({ provenance: "verified", note: "not on the vendor page on 2026-12-03" }));
   check("the rule catches an inferred field that does not exist",
-    probe({ provenance: "verified", note: "INFERRED", inferred_fields: ["nope_per_mtok"] }) === "phantom-field",
-    probe({ provenance: "verified", note: "INFERRED", inferred_fields: ["nope_per_mtok"] }));
+    probe({ provenance: "verified", note: "INFERRED (nope_per_mtok)", inferred_fields: ["nope_per_mtok"] }) === "phantom-field",
+    probe({ provenance: "verified", note: "INFERRED (nope_per_mtok)", inferred_fields: ["nope_per_mtok"] }));
 
-  // And the header must describe the fields the data actually carries.
+  // The definition itself must fail the two shapes it names.
+  check("the rule catches a printed column labelled inferred — the gpt-6-luna shape",
+    probe({
+      provenance: "verified", note: "INFERRED (cache_write_per_mtok) old text",
+      inferred_fields: ["cache_write_per_mtok"],
+      input_per_mtok: 0.1, cache_write_per_mtok: 0.125, cache_write_multiplier: 1.25,
+      cache_read_per_mtok: 0.01, cache_read_multiplier: 0.1,
+    }) === "printed-labelled",
+    "a quoted $0.125 must not be labelled inferred");
+  check("the rule catches a derived field left unlabelled",
+    probe({ provenance: "verified", note: "all quoted", input_per_mtok: 2, cache_read_per_mtok: 0.1, cache_read_multiplier: 0.05 })
+      === "derived-unlabelled",
+    "0.05 is arithmetic, so it must not pass as quoted");
+  check("the rule catches an inference that does not name its field",
+    probe({ provenance: "verified", note: "INFERRED somewhere", input_per_mtok: 2, cache_read_per_mtok: 0.1,
+      cache_read_multiplier: 0.05, inferred_fields: ["cache_read_multiplier"] }) === "unattributed-inference",
+    "the note must say INFERRED (cache_read_multiplier)");
+  check("and a row that labels every derived field, names it, and no printed one passes",
+    probe({ provenance: "verified", note: "INFERRED (cache_read_multiplier): 0.1/2",
+      input_per_mtok: 2, cache_read_per_mtok: 0.1, cache_read_multiplier: 0.05,
+      inferred_fields: ["cache_read_multiplier"] }) === "ok", "the clean shape");
+  check("a 'not published' zero is a sentinel, not a derived value",
+    probe({ provenance: "verified", note: "no write column is published — that is not published, not free. INFERRED (cache_read_multiplier): 0.5 is 1/2",
+      input_per_mtok: 2, cache_write_per_mtok: 0, cache_write_multiplier: 0, cache_read_per_mtok: 1,
+      cache_read_multiplier: 0.5, inferred_fields: ["cache_read_multiplier"] }) === "ok",
+    "gpt-4o's absent write column");
+
+  // And the header must describe the fields the data actually carries, and say
+  // which meaning of inferred_fields is in force.
   const header = String(table.provenance || "");
   for (const token of ["provenance", "verified", "legacy", "inferred_fields", "INFERRED"]) {
     check(`the provenance header mentions ${token}`, header.includes(token), header.slice(0, 120));
   }
+  check("the provenance header defines inferred_fields as 'not printed on the named page'",
+    header.includes("not printed on the named page"), header.slice(0, 160));
 }
 
 section("model id resolution");

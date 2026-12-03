@@ -244,7 +244,15 @@ Both headers, and `x-cacheproof-latency-saved-ms`, are **omitted entirely** when
 
 ### Reproducing the Benchmarks
 
-The benchmark harness is included directly in the repository and requires no external services:
+The benchmark harness is included directly in the repository and requires no external services.
+
+One instrument inside `npm test` unpacks the **published** tarball from the npm registry rather than
+`dist/`. It is mandatory: when it cannot run, the suite fails instead of reporting a smaller green
+total. If you are genuinely offline, or your CI runner has no network, set
+`CACHEPROOF_ALLOW_OFFLINE=1` — that turns this one mandatory skip from red into green. The skip is
+still printed and still counted in the totals, so an accepted offline run never looks complete. Do
+not set it in a pipeline you rely on; it is the single way to run the suite with an instrument
+missing.
 
 ```bash
 # Run unit and integration tests (184 checks)
