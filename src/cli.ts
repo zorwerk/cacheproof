@@ -43,6 +43,7 @@ import {
   renderHuman,
   renderJson,
 } from "./report";
+import { UsageError, inspectUsageFile, renderUsageHuman } from "./usage";
 import { createGatewayServer } from "./gateway/proxy";
 
 export const VERSION = "0.3.0";
@@ -344,6 +345,7 @@ Usage
   cacheproof check <run.jsonl> [options]         compare consecutive requests in a run
   cacheproof diff  <a.json> <b.json> [options]   offset + structural changes, no gate
   cacheproof price --tokens-prefix N --tokens-total M [options]
+  cacheproof usage <response.json> [more.json ...] [--json]
   cacheproof rules                               list all ${RULE_IDS.length} rule ids
 
 Options
@@ -512,6 +514,36 @@ function main(argv: string[]): number {
       return 0;
     }
 
+    if (parsed.command === "usage") {
+      if (parsed.positionals.length === 0) {
+        process.stderr.write("cacheproof: usage needs at least one response JSON file\n");
+        return 2;
+      }
+      // Validate all files before printing anything so a bad second file never leaves partial stdout.
+      const reports = parsed.positionals.map((file) => inspectUsageFile(file));
+      const mismatches = reports.filter((r) => r.reconciliation.status === "mismatch");
+      if (json) {
+        const doc =
+          reports.length === 1
+            ? { tool: "cacheproof", version: VERSION, ...reports[0] }
+            : { tool: "cacheproof", version: VERSION, files: reports };
+        process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`);
+      } else {
+        const header = `cacheproof ${VERSION} — provider usage (no pricing)`;
+        const body = reports.map((r) => renderUsageHuman(r)).join("\n\n");
+        process.stdout.write(`${header}\n\n${body}\n`);
+      }
+      if (mismatches.length > 0) {
+        for (const m of mismatches) {
+          process.stderr.write(
+            `cacheproof: MISMATCH in ${m.file}: ${m.reconciliation.detail}\n`,
+          );
+        }
+        return 1;
+      }
+      return 0;
+    }
+
     if (parsed.command !== "check" && parsed.command !== "diff") {
       process.stderr.write(`cacheproof: unknown command "${parsed.command}" (see --help)\n`);
       return 2;
@@ -654,7 +686,12 @@ function main(argv: string[]): number {
 
     return parsed.command === "diff" ? 0 : worstExit;
   } catch (error) {
-    if (error instanceof IngestError || error instanceof RateError || error instanceof BaselineError) {
+    if (
+      error instanceof IngestError ||
+      error instanceof RateError ||
+      error instanceof BaselineError ||
+      error instanceof UsageError
+    ) {
       process.stderr.write(`cacheproof: ${error.message}\n`);
       return 2;
     }

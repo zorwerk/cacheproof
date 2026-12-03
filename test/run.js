@@ -1547,6 +1547,225 @@ section("README model discipline");
   );
 }
 
+section("provider usage");
+
+{
+  const fs = require("fs");
+  const os = require("os");
+  const UFIX = path.join(ROOT, "test", "provider-usage");
+  const tmpUsage = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-usage-"));
+
+  // 1-4. All committed cap-1/2/3 fixtures: five classes in order, usage.* source paths,
+  //      cache-write split, raw usage echo, and cap-3 reconciliation identity.
+  const expectedOrder = ["input", "cache-read", "cache-write", "output", "reasoning"];
+  const distinctiveByFixture = {
+    "cap-1.json": /"list_cost":\s*0\.00045675/,
+    "cap-2.json": /"list_cost":\s*0\.00045975/,
+    "cap-3.json": /"list_cost":\s*0\.00002698/,
+  };
+
+  for (const name of ["cap-1.json", "cap-2.json", "cap-3.json"]) {
+    const res = run(["usage", path.join(UFIX, name)]);
+    check(`usage ${name} exits 0`, res.code === 0, `exit ${res.code} ${res.stderr.trim()}`);
+    check(
+      `usage ${name} prints model deepseek-v4.1-flash`,
+      /model\s+deepseek-v4\.1-flash/.test(res.stdout),
+      res.stdout,
+    );
+    const classLines = res.stdout
+      .split("\n")
+      .filter((l) => /^  (input|cache-read|cache-write|output|reasoning)\s+/.test(l));
+    const gotOrder = classLines.map((l) => l.trim().split(/\s+/)[0]);
+    check(
+      `usage ${name} prints all five classes in exact order`,
+      JSON.stringify(gotOrder) === JSON.stringify(expectedOrder),
+      JSON.stringify(gotOrder),
+    );
+    check(
+      `usage ${name} gives every class line a usage.* source path`,
+      classLines.length === 5 && classLines.every((l) => /<- usage\./.test(l)),
+      classLines.join(" | "),
+    );
+    const writeLine = classLines.find((l) => l.trim().startsWith("cache-write")) || "";
+    check(
+      `usage ${name} shows cache-write 5m/1h split`,
+      /cache_write_5m/.test(writeLine) && /cache_write_1h/.test(writeLine),
+      writeLine,
+    );
+    check(
+      `usage ${name} echoes raw usage object`,
+      /"billing_source":\s*"go"/.test(res.stdout) && distinctiveByFixture[name].test(res.stdout),
+      name,
+    );
+  }
+
+  const cap3 = run(["usage", path.join(UFIX, "cap-3.json")]);
+  check(
+    "usage cap-3 prints reconciliation 89 + 2944 = 3033",
+    /89 \+ 2944 = 3033/.test(cap3.stdout) && /reconciliation: OK/.test(cap3.stdout),
+    cap3.stdout,
+  );
+
+  // 5. --json output carries per-class { value, source_path, reported } and split.
+  const cap3JsonRes = run(["usage", path.join(UFIX, "cap-3.json"), "--json"]);
+  check("usage cap-3 --json exits 0", cap3JsonRes.code === 0, cap3JsonRes.stderr.trim());
+  const cap3Json = JSON.parse(cap3JsonRes.stdout);
+  check(
+    "usage cap-3 --json has all five classes with value/source_path/reported",
+    expectedOrder.every((k) => {
+      const c = cap3Json.classes && cap3Json.classes[k];
+      return (
+        c &&
+        typeof c.value === "number" &&
+        typeof c.source_path === "string" &&
+        c.source_path.startsWith("usage.") &&
+        c.reported === true
+      );
+    }),
+    JSON.stringify(cap3Json.classes),
+  );
+  check(
+    "usage cap-3 --json input=89 and cache-read=2944",
+    cap3Json.classes.input.value === 89 && cap3Json.classes["cache-read"].value === 2944,
+    JSON.stringify(cap3Json.classes),
+  );
+
+  // 6. Refusal (exit 2, no partial stdout): missing usage + positive control.
+  const noUsageFile = path.join(tmpUsage, "no-usage.json");
+  fs.writeFileSync(noUsageFile, JSON.stringify({ id: "resp-1", model: "gpt-4o", choices: [] }));
+  const noUsageRes = run(["usage", noUsageFile]);
+  check("usage missing usage exits 2", noUsageRes.code === 2, `exit ${noUsageRes.code}`);
+  check("usage missing usage prints no token table", noUsageRes.stdout === "", noUsageRes.stdout);
+  check(
+    "usage missing usage names reason on stderr",
+    /missing or non-object "usage"/.test(noUsageRes.stderr),
+    noUsageRes.stderr.trim(),
+  );
+
+  // Also test multi-file refusal produces zero partial stdout.
+  const multiRefusal = run(["usage", path.join(UFIX, "cap-1.json"), noUsageFile]);
+  check("usage multi-file refusal exits 2", multiRefusal.code === 2, `exit ${multiRefusal.code}`);
+  check("usage multi-file refusal prints no partial stdout", multiRefusal.stdout === "", multiRefusal.stdout);
+
+  // Positive control for missing-usage: valid OpenAI payload exits 0.
+  const validOpenAi = path.join(tmpUsage, "openai-valid.json");
+  fs.writeFileSync(
+    validOpenAi,
+    JSON.stringify({
+      model: "gpt-6.1-sol",
+      usage: {
+        prompt_tokens: 1000,
+        completion_tokens: 50,
+        total_tokens: 1050,
+        prompt_tokens_details: { cached_tokens: 400 },
+      },
+    }),
+  );
+  const validOpenAiRes = run(["usage", validOpenAi]);
+  check("usage positive control (OpenAI) exits 0", validOpenAiRes.code === 0, validOpenAiRes.stderr.trim());
+  check(
+    "usage OpenAI computes fresh input = prompt_tokens - cached_tokens (600)",
+    /input\s+600\s+<- usage\.prompt_tokens - usage\.prompt_tokens_details\.cached_tokens/.test(
+      validOpenAiRes.stdout,
+    ),
+    validOpenAiRes.stdout,
+  );
+
+  // 7. Unknown usage shape exits 2 naming why + positive control (Anthropic).
+  const unknownShapeFile = path.join(tmpUsage, "unknown-shape.json");
+  fs.writeFileSync(unknownShapeFile, JSON.stringify({ model: "custom", usage: { tokens_used: 42 } }));
+  const unknownRes = run(["usage", unknownShapeFile]);
+  check("usage unknown shape exits 2", unknownRes.code === 2, `exit ${unknownRes.code}`);
+  check(
+    "usage unknown shape names why on stderr",
+    /unknown usage shape/.test(unknownRes.stderr),
+    unknownRes.stderr.trim(),
+  );
+
+  // Negative/non-integer token value exits 2.
+  const badNumFile = path.join(tmpUsage, "bad-num.json");
+  fs.writeFileSync(
+    badNumFile,
+    JSON.stringify({ model: "claude-sonnet-5-5", usage: { input_tokens: -5, output_tokens: 10 } }),
+  );
+  const badNumRes = run(["usage", badNumFile]);
+  check("usage negative token count exits 2", badNumRes.code === 2, `exit ${badNumRes.code}`);
+  check("usage negative token prints no partial stdout", badNumRes.stdout === "", badNumRes.stdout);
+
+  // 8. Unreported classes print "-" and are listed as not reported, never 0 (Anthropic & OpenAI).
+  const anthropicFile = path.join(tmpUsage, "anthropic.json");
+  fs.writeFileSync(
+    anthropicFile,
+    JSON.stringify({
+      model: "claude-sonnet-5-5",
+      usage: {
+        input_tokens: 120,
+        cache_read_input_tokens: 800,
+        cache_creation_input_tokens: 0,
+        output_tokens: 25,
+      },
+    }),
+  );
+  const anthRes = run(["usage", anthropicFile]);
+  check("usage Anthropic positive control exits 0", anthRes.code === 0, anthRes.stderr.trim());
+  check(
+    "usage Anthropic prints '-' for unreported reasoning, never 0",
+    /^  reasoning\s+-\s+<- not reported$/m.test(anthRes.stdout) &&
+      /^not reported: reasoning$/m.test(anthRes.stdout),
+    anthRes.stdout,
+  );
+  const anthJson = JSON.parse(run(["usage", anthropicFile, "--json"]).stdout);
+  check(
+    "usage Anthropic --json marks reasoning reported=false, value=null",
+    anthJson.classes.reasoning.reported === false &&
+      anthJson.classes.reasoning.value === null &&
+      anthJson.classes.reasoning.source_path === null,
+    JSON.stringify(anthJson.classes.reasoning),
+  );
+
+  // Also check OpenAI unreported cache-write + reasoning prints "-" and lists both.
+  check(
+    "usage OpenAI prints '-' for unreported cache-write and reasoning",
+    /^  cache-write\s+-\s+<- not reported$/m.test(validOpenAiRes.stdout) &&
+      /^  reasoning\s+-\s+<- not reported$/m.test(validOpenAiRes.stdout) &&
+      /^not reported: cache-write, reasoning$/m.test(validOpenAiRes.stdout),
+    validOpenAiRes.stdout,
+  );
+
+  // 9. Reconciliation mismatch exits 1 loudly.
+  const mismatchFile = path.join(tmpUsage, "mismatch.json");
+  fs.writeFileSync(
+    mismatchFile,
+    JSON.stringify({
+      model: "deepseek-v4.1-flash",
+      usage: {
+        prompt_tokens: 3033,
+        completion_tokens: 8,
+        total_tokens: 3041,
+        opencode: {
+          tokens: {
+            input: 90,
+            output: 8,
+            reasoning: 8,
+            cache_read: 2944,
+            cache_write_5m: 0,
+            cache_write_1h: 0,
+          },
+        },
+      },
+    }),
+  );
+  const mismatchRes = run(["usage", mismatchFile]);
+  check("usage reconciliation mismatch exits 1", mismatchRes.code === 1, `exit ${mismatchRes.code}`);
+  check(
+    "usage reconciliation mismatch reports MISMATCH loudly",
+    /MISMATCH/.test(mismatchRes.stdout) && /MISMATCH/.test(mismatchRes.stderr),
+    `${mismatchRes.stdout} || ${mismatchRes.stderr}`,
+  );
+
+  fs.rmSync(tmpUsage, { recursive: true, force: true });
+}
+
 section("gateway v0.2");
 const gatewayTest = execFileSync(process.execPath, [path.join(ROOT, "test", "gateway.test.js")], {
   encoding: "utf8",
