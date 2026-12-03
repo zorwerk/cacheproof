@@ -255,6 +255,7 @@ describe("Cacheproof Gateway v0.2 Test Suite", () => {
 // ---------------------------------------------------------------------------
 describe("Gateway savings telemetry — no invented numbers", () => {
   const fs = require("node:fs");
+  const os = require("node:os");
   const pathMod = require("node:path");
   const httpMod = require("node:http");
 
@@ -314,21 +315,124 @@ describe("Gateway savings telemetry — no invented numbers", () => {
     }
   }
 
-  it("no shipped gateway source carries a hardcoded savings value", () => {
-    const srcDir = pathMod.join(__dirname, "..", "src", "gateway");
+  function scanForHardcodedSavings(srcDir) {
+    // WHAT THIS SCAN CANNOT CATCH — stated here so nobody overstates its coverage:
+    //   1. A literal computed at runtime from other constants in the same file
+    //      (`String(400 + 850)`), because there is no constant folding here.
+    //   2. A value read from config, an env var, a file, or a network response.
+    //   3. Indirection through ANOTHER file: an identifier bound to a literal in a
+    //      module this scan is not reading (R4 is file-local by construction).
+    //   4. A fabricated fallback that arrives through a variable rather than an inline
+    //      literal — `const d = 1250; ... ?? d` — since R5 only sees inline literals.
+    //   5. Provenance. A measured expression can still be wrong: the scan proves the
+    //      value is not a literal, not that `usage.promptTokens` is trustworthy.
+    // It catches spellings, not intentions. Behavioural tests remain the real guard.
+    const numLit = String.raw`(?:["'\`]\s*-?\d+(?:\.\d+)?\s*["'\`]|-?\d+(?:\.\d+)?)`;
+    const headerName = String.raw`x-cacheproof-(?:tokens-saved|latency-saved-ms)`;
+    const r1Re = new RegExp(`["'\`]${headerName}["'\`]\\s*:\\s*${numLit}`);
+    const r2Re = new RegExp(
+      `(?:\\[\\s*["'\`]${headerName}["'\`]\\s*\\]|\\.(?:tokensSaved|latencySavedMs))\\s*=\\s*${numLit}`
+    );
+    const r3Re = /`\s*-?\d+(?:\.\d+)?\s*`/;
+    const headerRe = new RegExp(headerName);
+    const r5FallbackRe = new RegExp(`(?:\\?\\?|\\|\\|)\\s*${numLit}`);
+    const r5TernaryRe = new RegExp(`\\?[^:\\n]+:\\s*${numLit}`);
+    const bindingRe = new RegExp(
+      `(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)(?:\\s*:\\s*[^=]+)?\\s*=\\s*${numLit}(?:\\s*;|\\s*$|\\s*\\/\\/)`
+    );
+
     const offenders = [];
-    for (const f of fs.readdirSync(srcDir).filter((n) => n.endsWith(".ts"))) {
+    for (const f of fs.readdirSync(srcDir).filter((n) => n.endsWith(".ts")).sort()) {
       const text = fs.readFileSync(pathMod.join(srcDir, f), "utf8");
-      text.split("\n").forEach((line, i) => {
-        if (/["']x-cacheproof-(tokens-saved|latency-saved-ms)["']\s*:\s*["']\s*-?\d/.test(line)) {
-          offenders.push(`${f}:${i + 1}: ${line.trim()}`);
+      const lines = text.split("\n");
+      const bindings = new Set();
+      const fileMentionsHeader = headerRe.test(text);
+
+      lines.forEach((line, i) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*")) {
+          return;
+        }
+        const loc = `${f}:${i + 1}: ${trimmed}`;
+
+        if (r1Re.test(line)) offenders.push(`R1 ${loc}`);
+        if (r2Re.test(line)) offenders.push(`R2 ${loc}`);
+        if (r3Re.test(line)) offenders.push(`R3 ${loc}`);
+        if (headerRe.test(line) && (r5FallbackRe.test(line) || r5TernaryRe.test(line))) {
+          offenders.push(`R5 ${loc}`);
+        }
+
+        for (const ident of bindings) {
+          const assignRe = new RegExp(
+            `["'\`]${headerName}["'\`]\\s*(?:\\]\\s*=|:)\\s*(?:String\\s*\\(\\s*)?${ident}\\b`
+          );
+          const returnRe = new RegExp(`\\breturn\\s+(?:String\\s*\\(\\s*)?${ident}\\b`);
+          if (assignRe.test(line) || (fileMentionsHeader && returnRe.test(line))) {
+            offenders.push(`R4 ${loc}`);
+            break;
+          }
+        }
+
+        const bindMatch = bindingRe.exec(trimmed);
+        if (bindMatch) {
+          bindings.add(bindMatch[1]);
         }
       });
     }
+    return offenders;
+  }
+
+  it("no shipped gateway source carries a hardcoded savings value", () => {
+    const srcDir = pathMod.join(__dirname, "..", "src", "gateway");
+    const offenders = scanForHardcodedSavings(srcDir);
     assert.deepStrictEqual(
       offenders, [],
       `shipped header literal(s) claim a saving nothing measured:\n  ${offenders.join("\n  ")}`
     );
+  });
+
+  it("every rule fires on a seeded fixture, so the guard can go red", () => {
+    const tmpDir = fs.mkdtempSync(pathMod.join(os.tmpdir(), "cacheproof-guard-"));
+    try {
+      const fixtures = {
+        "r1.ts": `const h = { "x-cacheproof-tokens-saved": "1250" };\n`,
+        "r2.ts": `const h: Record<string, string> = {};\nh["x-cacheproof-tokens-saved"] = "1250";\n`,
+        "r3.ts": "const s = `680.0`;\n",
+        "r4.ts": [
+          'const savedTokens = "1250";',
+          "const savedMs = `680.0`;",
+          "const headers: Record<string, string> = {};",
+          'headers["x-cacheproof-tokens-saved"] = savedTokens;',
+          'headers["x-cacheproof-latency-saved-ms"] = savedMs;',
+          "",
+        ].join("\n"),
+        "r5.ts": [
+          "const headers: Record<string, string> = {};",
+          'headers["x-cacheproof-tokens-saved"] = String(usage?.promptTokens ?? 1250);',
+          "",
+        ].join("\n"),
+      };
+      for (const [name, content] of Object.entries(fixtures)) {
+        fs.writeFileSync(pathMod.join(tmpDir, name), content, "utf8");
+      }
+
+      const offenders = scanForHardcodedSavings(tmpDir);
+      const expected = [
+        ["R1", "r1.ts"],
+        ["R2", "r2.ts"],
+        ["R3", "r3.ts"],
+        ["R4", "r4.ts"],
+        ["R5", "r5.ts"],
+      ];
+      for (const [rule, file] of expected) {
+        assert.ok(
+          offenders.some((o) => o.startsWith(`${rule} ${file}:`)),
+          `expected ${rule} to fire on ${file}, got:\n  ${offenders.join("\n  ")}`
+        );
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("derives tokens-saved from the recorded usage block, not a constant", async () => {
