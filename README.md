@@ -12,10 +12,10 @@ diverged, names the cause among six rules, and prices what the miss costs you pe
 Offline. Zero runtime dependencies. No API key, no network, no telemetry, no proxy.
 
 ```
-$ cacheproof check samples/008.json samples/009.json --calls 18420
+$ cacheproof check samples/008.json samples/009.json --calls 18420 --model claude-sonnet-5-5
 
-cacheproof 0.2.0 — Pricing: Nov 2026 — Anthropic / OpenAI / DeepSeek public rates
-provider anthropic · model claude-3-5-sonnet · breakpoint system[0]
+cacheproof 0.2.0 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
+provider anthropic · model claude-sonnet-5-5 · breakpoint system[0]
 
 request A  916 B canonical (~229 tokens, estimated)
 request B  916 B canonical (~229 tokens, estimated)
@@ -31,9 +31,9 @@ verdict: BROKEN PREFIX — rule volatile-above-breakpoint (high)
   evidence: ISO-8601 timestamp differs inside the cached prefix at system[0].text
   paths: system[0].text
 
-cost per request as measured (prefix broken): $0.00086  (prefix ~181 tok of ~229 tok)
-  with a live prefix it would be $0.00020 — 4.33x less
-  at 18420 calls: $15.82 vs $3.65 (burning $12.17)
+cost per request as measured (prefix broken): $0.00057  (prefix ~181 tok of ~229 tok)
+  with a live prefix it would be $0.00011 — 5.02x less
+  at 18420 calls: $10.55 vs $2.10 (burning $8.44)
 
 note: token counts are estimated as canonical bytes / 4; cacheproof ships no tokeniser
 gate: --max-miss-multiple 1.00 → exit 1
@@ -47,7 +47,7 @@ That transcript is the real output of the command above, run against the two fil
 Published on npm as `cacheproof@0.2.0` — <https://www.npmjs.com/package/cacheproof/v/0.2.0>. One command, no clone:
 
 ```bash
-npx cacheproof check a.json b.json     # one-shot, nothing installed globally
+npx cacheproof check a.json b.json --model claude-sonnet-5-5     # one-shot, nothing installed globally
 ```
 
 Verify that what you install is the artifact that was audited — the registry must serve these exact bytes:
@@ -77,7 +77,7 @@ cd cacheproof && npm install && npm run build
 npm link                       # puts `cacheproof` on your PATH
 
 # or, without linking:
-node dist/cli.js check a.json b.json
+node dist/cli.js check a.json b.json --model claude-sonnet-5-5
 ```
 
 Nothing is sent anywhere. The tool reads two local files and prints.
@@ -99,10 +99,10 @@ that must stay quiet. A rule that cannot fail is not a rule.
 ## Usage
 
 ```bash
-cacheproof check a.json b.json                       # gate: exit 1 on a broken prefix
-cacheproof check run.jsonl                           # compare consecutive requests in one run
+cacheproof check a.json b.json --model claude-sonnet-5-5              # gate: exit 1 on a broken prefix
+cacheproof check run.jsonl --model claude-sonnet-5-5                  # compare consecutive requests in one run
 cacheproof diff  a.json b.json                       # offset + changed paths, no gate
-cacheproof price --tokens-prefix 640 --tokens-total 695
+cacheproof price --provider openai --model gpt-6.1-sol --tokens-prefix 640 --tokens-total 695
 cacheproof rules                                     # the six rule ids
 cacheproof gateway --port 8320 --upstream https://api.openai.com
 cacheproof gateway --port 8320 --upstream https://opencode.ai/zen/go/v1
@@ -263,8 +263,8 @@ A gate that fails on every known miss gets switched off in a week. Record what y
 then fail only on what is new:
 
 ```bash
-cacheproof check a.json b.json --write-baseline .cacheproof-baseline.json   # once, commit the file
-cacheproof check a.json b.json --baseline .cacheproof-baseline.json --fail-on-new-miss
+cacheproof check a.json b.json --model claude-sonnet-5-5 --write-baseline .cacheproof-baseline.json   # once, commit the file
+cacheproof check a.json b.json --model claude-sonnet-5-5 --baseline .cacheproof-baseline.json --fail-on-new-miss
 ```
 
 | Situation | Exit |
@@ -309,7 +309,7 @@ The registry is the shortest path — no clone, no build step:
 
 ```yaml
 - name: prompt cache did not regress
-  run: npx --yes cacheproof check captured/prev.json captured/curr.json --max-miss-multiple 1.0
+  run: npx --yes cacheproof check captured/prev.json captured/curr.json --model claude-sonnet-5-5 --max-miss-multiple 1.0
 ```
 
 Pin the source instead when you want bytes that cannot move with a dist-tag:
@@ -322,7 +322,7 @@ Pin the source instead when you want bytes that cannot move with a dist-tag:
 
 - name: prompt cache did not regress
   run: |
-    node tools/cacheproof/dist/cli.js check captured/prev.json captured/curr.json \
+    node tools/cacheproof/dist/cli.js check captured/prev.json captured/curr.json --model claude-sonnet-5-5 \
       --max-miss-multiple 1.0
 ```
 

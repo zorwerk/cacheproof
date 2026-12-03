@@ -877,6 +877,28 @@ section("baseline wedge");
   const tooNew = run(["check", fx("a.json"), fx("b.json"), "--baseline", future, "--fail-on-new-miss"]);
   check("a future baseline_version exits 2", tooNew.code === 2, `exit ${tooNew.code}`);
 
+  // shapeOf correctness: matches documented timestamp shape and does not collide past char 60.
+  const { shapeOf } = require(path.join(ROOT, "dist", "baseline.js"));
+  check(
+    "shapeOf matches documented ISO-8601 timestamp output",
+    shapeOf("2026-12-03T09:15:00Z") === "#-#-#A#:#:#A",
+    shapeOf("2026-12-03T09:15:00Z"),
+  );
+  const s100 = "g1".repeat(50);
+  const s101 = "g1".repeat(50) + "g";
+  check(
+    "shapeOf does not conflate 100-char and 101-char shapes past the 60-char cap",
+    shapeOf(s100) !== shapeOf(s101),
+    `${shapeOf(s100)} === ${shapeOf(s101)}`,
+  );
+  const d1 = "g1".repeat(40) + "!";
+  const d2 = "g1".repeat(40) + "?";
+  check(
+    "shapeOf distinguishes equal-length shapes differing past char 60",
+    shapeOf(d1) !== shapeOf(d2),
+    `${shapeOf(d1)} === ${shapeOf(d2)}`,
+  );
+
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
@@ -1048,6 +1070,52 @@ section("action entry point");
   );
 
   fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+section("README model discipline");
+
+{
+  const fs = require("fs");
+  // Every `check` / `price` command example in README.md must pass `--model` on the
+  // same line so readers never price at an implicit provider default.
+  const findMissingModelExamples = (markdown) => {
+    const missing = [];
+    let inFence = false;
+    markdown.split(/\r?\n/).forEach((line, idx) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("```")) {
+        inFence = !inFence;
+        return;
+      }
+      const isYamlRun = /^\s*(?:-\s*)?run:\s/.test(line);
+      if (!inFence && !isYamlRun) return;
+      if (trimmed.startsWith("#") || /\bwithout\b/i.test(line)) return;
+      if (/(?:cacheproof(?:\s+|\/dist\/cli\.js\s+)|dist\/cli\.js\s+)(?:check|price)\b/.test(line)) {
+        if (!/--model\b/.test(line)) {
+          missing.push(`${idx + 1}: ${trimmed}`);
+        }
+      }
+    });
+    return missing;
+  };
+
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const offenders = findMissingModelExamples(readme);
+  check(
+    "every README check/price example specifies --model",
+    offenders.length === 0,
+    offenders.join(" | "),
+  );
+  check(
+    "README model guard catches a check example omitting --model",
+    findMissingModelExamples("```bash\ncacheproof check a.json b.json\n```").length === 1,
+    "failed to flag unmodelled check",
+  );
+  check(
+    "README model guard catches a price example omitting --model",
+    findMissingModelExamples("```bash\ncacheproof price --tokens-prefix 100 --tokens-total 200\n```").length === 1,
+    "failed to flag unmodelled price",
+  );
 }
 
 section("gateway v0.2");
