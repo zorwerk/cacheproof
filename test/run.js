@@ -23,6 +23,7 @@ const { RULE_IDS } = require(path.join(ROOT, "dist", "classify.js"));
 
 let pass = 0;
 const failures = [];
+const skips = [];
 let group = "";
 
 function section(name) {
@@ -35,6 +36,25 @@ function check(name, condition, detail) {
     return;
   }
   failures.push(`${group} :: ${name}${detail ? ` — ${detail}` : ""}`);
+}
+
+/**
+ * An instrument that could not run is NOT a passing instrument. It is counted,
+ * printed in the totals, and — being mandatory by default — it fails the suite
+ * unless the operator says out loud that this is an offline run.
+ *
+ * The old version printed a SKIP line and counted nothing: 289 checks passed on
+ * a run that was missing three, and the only tell was a line nobody reads on a
+ * green suite. A skip that cannot be seen in the total is a skip that is approved
+ * by default.
+ */
+function skip(name, reason, options) {
+  const mandatory = !options || options.mandatory !== false;
+  const entry = `${group} :: ${name} — ${reason}`;
+  skips.push(entry);
+  if (mandatory && process.env.CACHEPROOF_ALLOW_OFFLINE !== "1") {
+    failures.push(`${entry} (MANDATORY instrument skipped; set CACHEPROOF_ALLOW_OFFLINE=1 to accept an offline run)`);
+  }
 }
 
 function run(args) {
@@ -927,20 +947,27 @@ section("README examples against the PUBLISHED tarball");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-published-"));
   const ver = meta.verified || "0.2.0";
   let tarball = path.join(ROOT, `cacheproof-${ver}.tgz`);
-  let skipped = "";
+  let unavailable = "";
   if (!fs.existsSync(tarball)) {
-    const pack = spawnSync("npm", ["pack", `cacheproof@${ver}`, "--pack-destination", tmp], { encoding: "utf8" });
-    if (pack.status !== 0) {
-      skipped = (pack.stderr || pack.stdout || "npm pack failed").trim().split("\n").slice(-1)[0];
-    } else {
-      tarball = path.join(tmp, `cacheproof-${ver}.tgz`);
-    }
+    // --prefer-online for the same reason the runbook now uses it: a cached
+    // answer would let this instrument pass against a registry it never reached.
+    const pack = spawnSync("npm", ["pack", `cacheproof@${ver}`, "--prefer-online", "--pack-destination", tmp],
+      { encoding: "utf8" });
+    if (pack.status !== 0) unavailable = `${pack.stderr || ""}\n${pack.stdout || ""}`;
+    else tarball = path.join(tmp, `cacheproof-${ver}.tgz`);
   }
-  if (skipped) {
-    // Loud, never silent: a skipped instrument that says nothing is a green light
-    // nobody earned.
-    console.log(`  SKIP  published-tarball check — cannot obtain cacheproof@${ver}: ${skipped}`);
-    check("an offline skip states its reason", skipped.length > 0, "reason empty");
+  if (unavailable) {
+    // A cause TOKEN, not a log path. The old check asserted `reason.length > 0`,
+    // which npm's "A complete log of this run can be found in: /home/…" satisfies
+    // while telling a reader nothing. If npm's wording changes, this goes red —
+    // which is the point: the reason has to stay a reason.
+    const KNOWN_CAUSES = ["E404", "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ETIMEDOUT",
+      "ENETUNREACH", "E403", "ECONNRESET"];
+    const cause = KNOWN_CAUSES.find((code) => new RegExp(`\\b${code}\\b`).test(unavailable));
+    check(`the skip cause for cacheproof@${ver} is a known error token, not a log path`,
+      Boolean(cause), `no known cause token in: ${unavailable.replace(/\s+/g, " ").trim().slice(0, 160)}`);
+    skip(`published-tarball instrument (cacheproof@${ver})`, `cannot obtain the tarball: ${cause || "unrecognised npm failure"}`,
+      { mandatory: true });
   } else {
     const unpack = path.join(tmp, "unpacked");
     fs.mkdirSync(unpack, { recursive: true });
@@ -1355,8 +1382,10 @@ check(
 // ----------------------------------------------------------------------------
 fs.rmSync(tmp, { recursive: true, force: true });
 
-const total = pass + failures.length;
-console.log(`\ncacheproof ${total} checks — ${pass} passed, ${failures.length} failed\n`);
+const total = pass + skips.length + failures.length;
+const skipNote = skips.length > 0 ? `, ${skips.length} skipped` : "";
+console.log(`\ncacheproof ${total} checks — ${pass} passed${skipNote}, ${failures.length} failed\n`);
+for (const entry of skips) console.log(`  SKIP ${entry}`);
 if (failures.length > 0) {
   for (const failure of failures) console.log(`  FAIL ${failure}`);
   process.exitCode = 1;
