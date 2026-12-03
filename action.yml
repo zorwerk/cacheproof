@@ -1,0 +1,87 @@
+name: cacheproof
+description: Fail a pull request that introduces a new prompt-cache miss, and pass one that only contains misses you already know about.
+author: Zorwerk Systems
+
+branding:
+  icon: shield
+  color: yellow
+
+inputs:
+  before:
+    description: Path to the captured request before the change (a JSON body), or a .jsonl run file.
+    required: true
+  after:
+    description: Path to the captured request after the change. Leave empty when `before` is a .jsonl run file.
+    required: false
+    default: ""
+  baseline:
+    description: >-
+      Path to the baseline of known findings. On the first run, set `update-baseline: true`
+      once to record it; after that, the action fails only on a finding the baseline has
+      never seen.
+    required: false
+    default: .cacheproof-baseline.json
+  update-baseline:
+    description: Record this run as the baseline instead of gating against it. Commit the file afterwards.
+    required: false
+    default: "false"
+  provider:
+    description: anthropic, openai or deepseek.
+    required: false
+    default: anthropic
+  model:
+    description: >-
+      Model id to price with. Leave empty to use the provider default in rates.json — which is a
+      convention, not a measurement, so name it explicitly when the price matters.
+    required: false
+    default: ""
+  max-miss-multiple:
+    description: Gate threshold when no baseline is in use. Ignored for known findings once --fail-on-new-miss applies.
+    required: false
+    default: "1.0"
+  calls:
+    description: Extrapolate the bill to this many calls per day.
+    required: false
+    default: "1"
+  version:
+    description: >-
+      cacheproof version to run. `--baseline` and `--fail-on-new-miss` need a release that has them;
+      pin an exact version in CI rather than floating.
+    required: false
+    default: latest
+
+outputs:
+  status:
+    description: clean, known, new, or error.
+    value: ${{ steps.cacheproof.outputs.status }}
+  exit-code:
+    description: cacheproof's own exit code — 0 clean/known, 1 new finding, 2 cannot decide.
+    value: ${{ steps.cacheproof.outputs.exit-code }}
+  report:
+    description: Path to the JSON report, written even when the gate fails.
+    value: ${{ steps.cacheproof.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - id: cacheproof
+      shell: bash
+      env:
+        CP_COMMAND: npx --yes cacheproof@${{ inputs.version }}
+        CP_BEFORE: ${{ inputs.before }}
+        CP_AFTER: ${{ inputs.after }}
+        CP_BASELINE: ${{ inputs.baseline }}
+        CP_UPDATE_BASELINE: ${{ inputs.update-baseline }}
+        CP_PROVIDER: ${{ inputs.provider }}
+        CP_MODEL: ${{ inputs.model }}
+        CP_MAX_MISS_MULTIPLE: ${{ inputs.max-miss-multiple }}
+        CP_CALLS: ${{ inputs.calls }}
+      run: bash "${{ github.action_path }}/scripts/action-run.sh"
+
+    - name: Keep the report
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: cacheproof-report
+        path: ${{ steps.cacheproof.outputs.report }}
+        if-no-files-found: warn

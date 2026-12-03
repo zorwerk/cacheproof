@@ -105,10 +105,36 @@ cacheproof diff  a.json b.json                       # offset + changed paths, n
 cacheproof price --tokens-prefix 640 --tokens-total 695
 cacheproof rules                                     # the six rule ids
 cacheproof gateway --port 8320 --upstream https://api.openai.com
+cacheproof gateway --port 8320 --upstream https://opencode.ai/zen/go/v1
 ```
 
+**`--upstream` keeps its path.** A base with a path — `https://api.openai.com/v1`,
+`https://opencode.ai/zen/go/v1`, `https://<res>.openai.azure.com/openai/deployments/<id>` — is preserved,
+and the gateway appends the path the client sends. So the shape your SDK already produces works:
+a client configured with `base_url = https://api.openai.com/v1` posting `/chat/completions` reaches
+`https://api.openai.com/v1/chat/completions`. A client that repeats the base into its path also works;
+the prefix is not doubled.
+
 Options: `--provider anthropic|openai|deepseek` · `--model <name>` · `--rates <file>` ·
-`--max-miss-multiple <n>` (default 1.0) · `--calls <n>` · `--json` · `--port <n>` · `--upstream <url>`.
+`--max-miss-multiple <n>` (default 1.0) · `--calls <n>` · `--json` · `--port <n>` · `--upstream <url>` ·
+`--baseline <file>` · `--write-baseline <file>` · `--fail-on-new-miss`.
+
+### Provider headers, and what the gateway does with them
+
+**The gateway forwards every client header untouched.** It does not strip, rewrite or add an
+authorization header — whatever your SDK puts on the request is what the upstream sees, including
+provider-specific session and beta headers. If an upstream demands one, send it exactly as you would
+without the gateway in front.
+
+| Provider | Header | Why it is needed |
+|---|---|---|
+| OpenCode Go | `x-opencode-session` | Required. Without it the API answers `400 MissingSessionID` — a bare 400 with no hint that a header is the cause. Any stable string works. |
+| Anthropic | `anthropic-version`, `anthropic-beta` | Required / feature-gating, as documented by the vendor. Passed through unchanged. |
+| OpenAI | `authorization` | Passed through unchanged; no key handling in either direction. |
+| Azure OpenAI | `api-version` (query string) | Carried in the URL, preserved by the path join above. |
+
+A missing header is an integration bug, not a gateway bug: the gateway cannot know which vendor
+header an arbitrary upstream requires, so it never invents one.
 
 An unknown option is refused — `cacheproof: unknown option "--rate"` on stderr, exit 2 — never
 silently ignored. A one-character typo must not turn `--rates your-table.json` into the built-in table
@@ -222,6 +248,52 @@ region**. What that region *is* depends on the provider, so the report names the
 `requests.shared_bytes` carries the **same value** and is a deprecated alias kept for one release:
 v0.1.0 shipped that key with both meanings above and no way to tell which one you were reading. Read
 `cached_region_bytes` plus `region_basis`; `shared_bytes` will be removed in v0.2.
+
+### Baselines: fail on the miss you just introduced, not on the ones you inherited
+
+A gate that fails on every known miss gets switched off in a week. Record what you already have,
+then fail only on what is new:
+
+```bash
+cacheproof check a.json b.json --write-baseline .cacheproof-baseline.json   # once, commit the file
+cacheproof check a.json b.json --baseline .cacheproof-baseline.json --fail-on-new-miss
+```
+
+| Situation | Exit |
+|---|---|
+| prefix intact | 0 |
+| broken prefix, recorded in the baseline | **0** — known, and the report says `baseline: KNOWN` |
+| broken prefix, not in the baseline | **1** — `baseline: NEW` |
+| cannot decide (bad input, incomparable) | 2 — unchanged; cannot-decide never reads as a regression |
+
+**A baseline is opt-in and cannot loosen the gate on its own.** Without `--fail-on-new-miss` it is
+informational; `--max-miss-multiple` still decides the exit code. With it, a *known* finding cannot
+fail the run — that is the whole point — while a new one always does.
+
+The baseline key is `rule` + the changed paths inside the cached region. It is **not** the byte offset:
+an offset shifts the moment anybody edits a prompt, so every finding would look new and the gate would
+cry wolf until someone disabled it. Value *shapes* are recorded alongside the key as evidence — a
+finding whose shape changed is still known, reported in `notes`, never failed.
+
+`--json` carries it: `"baseline": {"file", "status": "clean"|"known"|"new", "key"}`.
+
+### The GitHub Action
+
+```yaml
+- uses: actions/checkout@v4
+- uses: Zorwerk/cacheproof@v1
+  with:
+    before: fixtures/before.json
+    after: fixtures/after.json
+    provider: anthropic
+    model: claude-sonnet-5-5      # name it: the default is a convention, not a measurement
+    baseline: .cacheproof-baseline.json
+```
+
+Set `update-baseline: true` once to record the baseline, commit the file, then remove the input and the
+action gates. It writes `cacheproof-report.json` on **every** run, including a failing one, and sets
+`status` / `exit-code` / `report` outputs. The action's body lives in `scripts/action-run.sh`, which is
+executable locally and covered by `npm test` — YAML that has never run is a comment with indentation.
 
 ### In CI
 

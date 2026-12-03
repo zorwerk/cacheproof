@@ -661,6 +661,176 @@ if (headline) {
 }
 
 // ------------------------------------------------------------ gateway v0.2
+section("baseline wedge");
+
+{
+  const fs = require("fs");
+  const os = require("os");
+  const { spawnSync } = require("child_process");
+  // `run()` drops stderr on success; a diagnostic that only appears on stderr
+  // still has to be assertable, or "it says what it wrote" is untested.
+  const runCapture = (args) => {
+    const out = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
+    return { code: out.status, stdout: out.stdout || "", stderr: out.stderr || "" };
+  };
+  const FIX = path.join(ROOT, "test", "baseline-fixtures");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-baseline-"));
+  const baseFile = path.join(tmp, "baseline.json");
+  const fx = (name) => path.join(FIX, name);
+
+  // Every fixture names its model explicitly: a fixture that leans on
+  // rates.json's default is pinned to whatever that default happens to be.
+  for (const name of ["a.json", "b.json", "a-later.json", "tools-a.json", "tools-b.json"]) {
+    const parsed = JSON.parse(fs.readFileSync(fx(name), "utf8"));
+    check(
+      `fixture ${name} names its model`,
+      typeof parsed.model === "string" && parsed.model.length > 0,
+      parsed.model,
+    );
+  }
+
+  const author = runCapture(["check", fx("a.json"), fx("b.json"), "--write-baseline", baseFile]);
+  check("--write-baseline exits 0", author.code === 0, `exit ${author.code}`);
+  check("--write-baseline says what it wrote", /wrote 1 finding/.test(author.stderr), author.stderr);
+  const authored = JSON.parse(fs.readFileSync(baseFile, "utf8"));
+  check("baseline names the tool", authored.tool === "cacheproof", String(authored.tool));
+  check("baseline is versioned", typeof authored.baseline_version === "number", String(authored.baseline_version));
+  const keys = Object.keys(authored.findings);
+  check("baseline records the finding", keys.length === 1, keys.join(","));
+  check(
+    "baseline key is rule + path, never the byte offset",
+    keys.length === 1 && /^[a-z-]+\|[^|]+$/.test(keys[0]),
+    keys[0],
+  );
+  check("baseline key carries no value shape", !keys[0].includes("->"), keys[0]);
+
+  // KNOWN — the same rule at the same path, different content.
+  const known = run(["check", fx("a.json"), fx("a-later.json"), "--baseline", baseFile, "--fail-on-new-miss"]);
+  check("a KNOWN finding cannot fail the run", known.code === 0, `exit ${known.code}`);
+  check("known verdict is stated", /baseline: KNOWN/.test(known.stdout), known.stdout.split("\n").find((l) => l.startsWith("baseline")));
+
+  // NEW — a different rule that the baseline has never seen.
+  const fresh = run(["check", fx("tools-a.json"), fx("tools-b.json"), "--baseline", baseFile, "--fail-on-new-miss"]);
+  check("a NEW finding exits 1", fresh.code === 1, `exit ${fresh.code}`);
+  check("new verdict is stated", /baseline: NEW/.test(fresh.stdout), fresh.stdout.split("\n").find((l) => l.startsWith("baseline")));
+
+  // CLEAN — nothing broke, so there is nothing to compare.
+  const clean = run(["check", fx("a.json"), fx("a.json"), "--baseline", baseFile, "--fail-on-new-miss"]);
+  check("a clean run exits 0 under the baseline gate", clean.code === 0, `exit ${clean.code}`);
+
+  // The same defect the baseline already knows, WITHOUT the flag, still gates on
+  // --max-miss-multiple: a baseline is opt-in, never a silent loosening.
+  const ungated = run(["check", fx("a.json"), fx("a-later.json"), "--baseline", baseFile]);
+  check("known findings still exit 1 without --fail-on-new-miss", ungated.code === 1, `exit ${ungated.code}`);
+
+  // ERROR paths — all exit 2, all named.
+  const badInput = run(["check", fx("not-json.json"), fx("b.json"), "--baseline", baseFile, "--fail-on-new-miss"]);
+  check("bad input exits 2 under the baseline gate", badInput.code === 2, `exit ${badInput.code}`);
+
+  const missing = run(["check", fx("a.json"), fx("b.json"), "--baseline", path.join(tmp, "nope.json"), "--fail-on-new-miss"]);
+  check("a missing baseline exits 2", missing.code === 2, `exit ${missing.code}`);
+  check("a missing baseline is named, not guessed", /cannot read baseline/.test(missing.stderr), missing.stderr);
+
+  const noBaseline = run(["check", fx("a.json"), fx("b.json"), "--fail-on-new-miss"]);
+  check("--fail-on-new-miss without --baseline exits 2", noBaseline.code === 2, `exit ${noBaseline.code}`);
+  check("and says why", /needs --baseline/.test(noBaseline.stderr), noBaseline.stderr);
+
+  const both = run(["check", fx("a.json"), fx("b.json"), "--baseline", baseFile, "--write-baseline", baseFile]);
+  check("--baseline with --write-baseline exits 2", both.code === 2, `exit ${both.code}`);
+
+  const onDiff = run(["diff", fx("a.json"), fx("b.json"), "--baseline", baseFile]);
+  check("--baseline on diff exits 2", onDiff.code === 2, `exit ${onDiff.code}`);
+
+  // Machine-readable: the status must be in --json, not only in prose.
+  const jsonRun = run(["check", fx("a.json"), fx("a-later.json"), "--baseline", baseFile, "--fail-on-new-miss", "--json"]);
+  let jsonDoc = null;
+  try { jsonDoc = JSON.parse(jsonRun.stdout); } catch { jsonDoc = null; }
+  check("--json carries baseline.status", jsonDoc && jsonDoc.baseline && jsonDoc.baseline.status === "known",
+    jsonDoc && jsonDoc.baseline ? jsonDoc.baseline.status : "absent");
+  check("--json carries the baseline key", jsonDoc && jsonDoc.baseline && typeof jsonDoc.baseline.key === "string",
+    jsonDoc && jsonDoc.baseline ? String(jsonDoc.baseline.key) : "absent");
+
+  // A newer baseline_version is refused rather than half-understood.
+  const future = path.join(tmp, "future.json");
+  fs.writeFileSync(future, JSON.stringify({ tool: "cacheproof", baseline_version: 99, findings: {} }));
+  const tooNew = run(["check", fx("a.json"), fx("b.json"), "--baseline", future, "--fail-on-new-miss"]);
+  check("a future baseline_version exits 2", tooNew.code === 2, `exit ${tooNew.code}`);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+section("action entry point");
+
+{
+  const fs = require("fs");
+  const os = require("os");
+  const { spawnSync } = require("child_process");
+  const FIX = path.join(ROOT, "test", "baseline-fixtures");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-action-"));
+  const baseline = path.join(tmp, "baseline.json");
+  const script = path.join(ROOT, "scripts", "action-run.sh");
+
+  const wrapper = path.join(tmp, "cacheproof-wrapper.sh");
+  fs.writeFileSync(
+    wrapper,
+    `#!/usr/bin/env bash\nexec "${process.execPath}" "${CLI}" "$@"\n`,
+    { mode: 0o755 },
+  );
+
+  const runAction = (env) =>
+    spawnSync("bash", [script], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        // The action calls a released version in CI; locally it calls this build.
+        // A wrapper with no spaces in its path: the repo path here contains one,
+        // and a CI runner's `npx --yes cacheproof@latest` does not.
+        CP_COMMAND: wrapper,
+        CP_BASELINE: baseline,
+        CP_OUTPUT: path.join(tmp, "report.json"),
+        ...env,
+      },
+    });
+
+  // 1. First run with no baseline: refuse rather than silently pass.
+  const noBaseline = runAction({ CP_BEFORE: path.join(FIX, "a.json"), CP_AFTER: path.join(FIX, "b.json") });
+  check("action: no baseline exits 2", noBaseline.status === 2, `exit ${noBaseline.status}`);
+  check("action: says how to create one", /update-baseline: true/.test(noBaseline.stderr), noBaseline.stderr.trim());
+
+  // 2. Record the baseline.
+  const record = runAction({
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "b.json"),
+    CP_UPDATE_BASELINE: "true",
+  });
+  check("action: update-baseline exits 0", record.status === 0, `exit ${record.status}`);
+  check("action: update-baseline writes the file", fs.existsSync(baseline), "missing");
+  const recorded = JSON.parse(fs.readFileSync(baseline, "utf8"));
+  check("action: recorded baseline holds the finding", Object.keys(recorded.findings).length === 1,
+    String(Object.keys(recorded.findings).length));
+
+  // 3. Known finding: pass, and say so.
+  const known = runAction({ CP_BEFORE: path.join(FIX, "a.json"), CP_AFTER: path.join(FIX, "a-later.json") });
+  check("action: a known miss exits 0", known.status === 0, `exit ${known.status}`);
+  check("action: names it known", /known and recorded/.test(known.stdout), known.stdout.trim());
+
+  // 4. New finding: fail, with an annotation a reviewer can see.
+  const fresh = runAction({ CP_BEFORE: path.join(FIX, "tools-a.json"), CP_AFTER: path.join(FIX, "tools-b.json") });
+  check("action: a new miss exits 1", fresh.status === 1, `exit ${fresh.status}`);
+  check("action: annotates the failure", /::error::/.test(fresh.stdout), fresh.stdout.trim());
+
+  // 5. The report is written even when the gate fails — evidence survives the red.
+  const report = JSON.parse(fs.readFileSync(path.join(tmp, "report.json"), "utf8"));
+  check("action: report survives a failing run", report && report.baseline && report.baseline.status === "new",
+    report && report.baseline ? report.baseline.status : "absent");
+
+  // 6. Bad input under the action still exits 2, not 1: cannot-decide never reads as a regression.
+  const bad = runAction({ CP_BEFORE: path.join(FIX, "not-json.json"), CP_AFTER: path.join(FIX, "b.json") });
+  check("action: bad input exits 2", bad.status === 2, `exit ${bad.status}`);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 section("gateway v0.2");
 const gatewayTest = execFileSync(process.execPath, [path.join(ROOT, "test", "gateway.test.js")], {
   encoding: "utf8",

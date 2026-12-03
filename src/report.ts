@@ -30,6 +30,8 @@ export interface ReportContext {
   maxMissMultiple: number;
   calls: number;
   notes: string[];
+  /** Present only when --baseline was given: this finding's standing. */
+  baseline?: { file: string; status: "clean" | "known" | "new"; key: string | null };
   clean: boolean;
   exitCode: number;
 }
@@ -87,6 +89,16 @@ export function renderHuman(ctx: ReportContext): string {
   if (ctx.changes.length > 0 && !ctx.clean) {
     const changedPaths = [...new Set(ctx.changes.map((change) => change.path))].slice(0, 8);
     lines.push(`  paths: ${changedPaths.join(", ")}`);
+  }
+  if (ctx.baseline) {
+    const verdict =
+      ctx.baseline.status === "clean"
+        ? "no finding to compare — nothing broke the prefix"
+        : ctx.baseline.status === "known"
+          ? "KNOWN — recorded in the baseline, cannot fail the run"
+          : "NEW — not in the baseline";
+    lines.push(`baseline: ${verdict}  (${ctx.baseline.file})`);
+    if (ctx.baseline.key) lines.push(`  key: ${ctx.baseline.key}`);
   }
   lines.push("");
 
@@ -172,6 +184,7 @@ export function renderJson(ctx: ReportContext): string {
       gate: { max_miss_multiple: ctx.maxMissMultiple, exit: ctx.exitCode },
       clean: ctx.clean,
       notes: ctx.notes,
+      baseline: ctx.baseline ?? null,
     },
     null,
     2,

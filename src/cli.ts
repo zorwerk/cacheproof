@@ -17,6 +17,16 @@ import { Json, byteSlice, estimateTokens, firstDivergence } from "./canonical";
 import { Change, diffJson } from "./diff";
 import { RULE_DESCRIPTIONS, RULE_IDS, classify } from "./classify";
 import {
+  BaselineEntry,
+  BaselineError,
+  BaselineFile,
+  buildEntry,
+  compareEntry,
+  loadBaseline,
+  shapeDrifted,
+  writeBaseline,
+} from "./baseline";
+import {
   Provider,
   PROVIDERS,
   IngestError,
@@ -46,11 +56,13 @@ const VALUE_FLAGS = new Set([
   "--tokens-total",
   "--port",
   "--upstream",
+  "--baseline",
+  "--write-baseline",
 ]);
 
 // Boolean flags consume nothing. Listed separately so `--json=true` stays accepted while an
 // unknown key can never be mistaken for one of these.
-const BOOLEAN_FLAGS = new Set(["--help", "--version", "--json"]);
+const BOOLEAN_FLAGS = new Set(["--help", "--version", "--json", "--fail-on-new-miss"]);
 
 // Fail closed: an option key outside the two sets above is an unknown option, never a silently
 // ignored token. A one-character typo is how a documented flag becomes a no-op — `--rate
@@ -328,12 +340,21 @@ Options
   --max-miss-multiple <n>                default 1.0; exit 1 when the miss multiple exceeds it
   --calls <n>                            show the extrapolated bill as well
   --json                                 machine-readable output
+  --write-baseline <file>                record this run's findings as the known set
+  --baseline <file>                      compare this run against a recorded baseline
+  --fail-on-new-miss                     with --baseline: exit 1 only for a finding the
+                                         baseline has never seen, never for a known one
 
 An unknown option is refused (exit 2) and named on stderr, never ignored: a misspelled key must not
 silently change the output, the price or the gate.
 
 Exit codes
   0 clean   1 broken cached prefix over the gate   2 cannot decide (bad input / incomparable)
+
+  With --baseline and --fail-on-new-miss the gate changes shape: a finding already recorded in the
+  baseline exits 0 even when it exceeds --max-miss-multiple, and only a finding the baseline has never
+  seen exits 1. Exit 2 is unchanged. Without --fail-on-new-miss the baseline is informational and cannot
+  loosen the gate.
 
 Nothing leaves your machine: no network, no keys, no telemetry.`;
 
@@ -457,6 +478,39 @@ function main(argv: string[]): number {
       return 2;
     }
 
+    // Baselines belong to `check`: `diff` has no gate to affect.
+    const baselineFlag = parsed.flags.get("--baseline");
+    const writeBaselineFlag = parsed.flags.get("--write-baseline");
+    const failOnNewMiss = parsed.flags.has("--fail-on-new-miss");
+    const baselineFile = typeof baselineFlag === "string" ? baselineFlag : undefined;
+    const writeBaselineFile = typeof writeBaselineFlag === "string" ? writeBaselineFlag : undefined;
+
+    if (baselineFile !== undefined && writeBaselineFile !== undefined) {
+      process.stderr.write(
+        "cacheproof: --baseline and --write-baseline do not combine; write one run, then gate against it\n",
+      );
+      return 2;
+    }
+    if ((baselineFile !== undefined || writeBaselineFile !== undefined) && parsed.command !== "check") {
+      process.stderr.write(`cacheproof: --baseline is only valid on check, not ${parsed.command}\n`);
+      return 2;
+    }
+    if (failOnNewMiss && baselineFile === undefined) {
+      process.stderr.write(
+        "cacheproof: --fail-on-new-miss needs --baseline <file> — there is nothing to compare a run against\n",
+      );
+      return 2;
+    }
+    if (writeBaselineFile !== undefined && failOnNewMiss) {
+      process.stderr.write(
+        "cacheproof: --write-baseline records findings, it does not gate; drop --fail-on-new-miss\n",
+      );
+      return 2;
+    }
+
+    let baseline: BaselineFile | undefined;
+    if (baselineFile !== undefined) baseline = loadBaseline(baselineFile);
+
     const [first, second] = parsed.positionals;
     if (!first) {
       process.stderr.write(`cacheproof: ${parsed.command} needs at least one file\n`);
@@ -490,9 +544,29 @@ function main(argv: string[]): number {
 
     let worstExit = 0;
     const rendered: string[] = [];
+    const recorded: BaselineEntry[] = [];
     for (const [fileA, payloadA, fileB, payloadB] of pairs) {
       const { ctx, exitCode } = comparePair(fileA, payloadA, fileB, payloadB, options);
-      worstExit = Math.max(worstExit, exitCode);
+      let pairExit = exitCode;
+
+      const entry = buildEntry(ctx.classification);
+      if (writeBaselineFile !== undefined) {
+        if (entry) recorded.push(entry);
+      } else if (baseline !== undefined) {
+        const status = compareEntry(entry, baseline);
+        ctx.baseline = { file: baselineFile as string, status, key: entry ? entry.key : null };
+        if (entry && status === "known" && shapeDrifted(entry, baseline)) {
+          ctx.notes.push(
+            `baseline: the recorded value shape differs from this run (${entry.shapes.join(",")}); ` +
+              `same rule at the same path, so it is still known — not a new miss`,
+          );
+        }
+        // A known finding cannot fail the run: that is the whole point of a
+        // baseline. Only a finding the baseline has never seen exits 1.
+        if (failOnNewMiss) pairExit = status === "new" ? 1 : 0;
+      }
+
+      worstExit = Math.max(worstExit, pairExit);
       if (parsed.command === "diff") {
         if (json) {
           rendered.push(
@@ -528,9 +602,20 @@ function main(argv: string[]): number {
     }
 
     process.stdout.write(`${rendered.join(parsed.command === "check" && !json ? "\n\n" : "\n")}\n`);
+
+    if (writeBaselineFile !== undefined) {
+      const written = writeBaseline(writeBaselineFile, recorded);
+      const count = Object.keys(written.findings).length;
+      process.stderr.write(
+        `cacheproof: wrote ${count} finding${count === 1 ? "" : "s"} to ${writeBaselineFile} — ` +
+          `gate a later run with --baseline ${writeBaselineFile} --fail-on-new-miss\n`,
+      );
+      return 0;
+    }
+
     return parsed.command === "diff" ? 0 : worstExit;
   } catch (error) {
-    if (error instanceof IngestError || error instanceof RateError) {
+    if (error instanceof IngestError || error instanceof RateError || error instanceof BaselineError) {
       process.stderr.write(`cacheproof: ${error.message}\n`);
       return 2;
     }

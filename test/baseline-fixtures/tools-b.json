@@ -1,0 +1,39 @@
+{
+  "model": "claude-sonnet-5-5",
+  "system": [
+    {
+      "type": "text",
+      "text": "You are a careful assistant.\nSession: 2026-12-03T09:00:00Z\nPolicy ref: POL-2026."
+    },
+    {
+      "type": "text",
+      "text": "STABLE CONTRACT 1. Refunds are processed within 5 business days. 2. Shipping is free above $50. 3. Returns accepted within 30 days with a receipt. STABLE CONTRACT 1. Refunds are processed within 5 business days. 2. Shipping is free above $50. 3. Returns accepted within 30 days with a receipt. STABLE CONTRACT 1. Refunds are processed within 5 business days. 2. Shipping is free above $50. 3. Returns accepted within 30 days with a receipt. ",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "hello"
+    }
+  ],
+  "temperature": 0,
+  "tools": [
+    {
+      "name": "refund",
+      "description": "Refund an order",
+      "input_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "search",
+      "description": "Search docs",
+      "input_schema": {
+        "type": "object"
+      }
+    }
+  ]
+}
