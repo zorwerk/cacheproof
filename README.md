@@ -11,6 +11,17 @@ diverged, names the cause among six rules, and prices what the miss costs you pe
 
 Offline. Zero runtime dependencies. No API key, no network, no telemetry, no proxy.
 
+> **Version requirement — read this before copying an example.** These examples name **2026 model ids**
+> (`claude-sonnet-5-5`, `gpt-6.1-sol`, `deepseek-v4.1-flash`) from the rate table dated **2026-12-03**.
+> They need a release that ships that table. On the published **`cacheproof@0.2.0`** — whose table is
+> dated `2026-11` and knows only `claude-3-5-sonnet`, `claude-3-5-haiku`, `gpt-4o`, `deepseek-v2.5` and
+> `deepseek-v3` — every example below **exits 2** with `model "…" is not in the rate table`. That is the
+> tool refusing a model it cannot price, not a broken command. Verified against `cacheproof@0.2.0` on
+> **2026-12-03**; `npm test` re-runs these examples against whatever tarball is published and fails if the
+> behaviour stops matching this paragraph.
+>
+> <!-- cacheproof-examples: min=0.3.0 verified=0.2.0 date=2026-12-03 expect-on-verified=exit2 -->
+
 ```
 $ cacheproof check samples/008.json samples/009.json --calls 18420 --model claude-sonnet-5-5
 

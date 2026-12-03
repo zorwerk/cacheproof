@@ -848,6 +848,126 @@ section("rate fields that nothing reads");
     `now read, remove the excuse: ${staleReasons.join(", ")}`);
 }
 
+section("README examples against the PUBLISHED tarball");
+
+{
+  // The suite has always run the README examples against dist/, which is why it
+  // could not see that the front page exits 2 for a reader on npm: dist/ carries
+  // the current rate table, the published tarball carries an older one. Same
+  // instrument Iris used on the wedge — unpack what npm serves and run it.
+  const fs = require("fs");
+  const os = require("os");
+  const { spawnSync } = require("child_process");
+
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const marker = readme.match(/<!--\s*cacheproof-examples:\s*([^>]*?)-->/);
+  check("README declares what its examples need", Boolean(marker), "no cacheproof-examples marker");
+
+  const meta = {};
+  if (marker) {
+    for (const pair of marker[1].trim().split(/\s+/)) {
+      const [k, v] = pair.split("=");
+      if (k && v) meta[k] = v;
+    }
+  }
+  check("the marker names a minimum version", Boolean(meta.min), JSON.stringify(meta));
+  check("the marker names the release it was verified against", Boolean(meta.verified), JSON.stringify(meta));
+  check("the marker names the date of that verification", Boolean(meta.date), JSON.stringify(meta));
+  check("the marker states the expected behaviour on that release",
+    meta["expect-on-verified"] === "exit2", meta["expect-on-verified"]);
+  check("and the requirement is VISIBLE prose, not only a comment",
+    /Version requirement/.test(readme) && readme.includes(`cacheproof@${meta.verified || "0.2.0"}`),
+    "reader would not see it");
+
+  // Every runnable example: the command line from README, reduced to argv.
+  const examples = [];
+  let inFence = false;
+  readme.split(/\r?\n/).forEach((line) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) { inFence = !inFence; return; }
+    const isRunStep = /^\s*(?:-\s*)?run:\s/.test(line);
+    if (!inFence && !isRunStep) return;
+    if (trimmed.startsWith("#") || /\bwithout\b/i.test(line)) return;
+    const m = line.match(/(?:npx\s+(?:--yes\s+)?)?cacheproof\s+((?:check|price)\b.*)$/);
+    if (!m) return;
+    const argv = m[1].replace(/\s+#.*$/, "").trim().split(/\s+/);
+    // A positional is an argument that is neither a flag nor a flag's VALUE. The
+    // value list is explicit because treating "claude-sonnet-5-5" as a filename
+    // made every example look unrunnable and the check silently passed nothing.
+    const VALUE_FLAGS = new Set(["--provider", "--model", "--rates", "--max-miss-multiple",
+      "--calls", "--tokens-prefix", "--tokens-total", "--port", "--upstream",
+      "--baseline", "--write-baseline"]);
+    const positional = [];
+    for (let i = 1; i < argv.length; i += 1) {
+      const token = argv[i];
+      if (VALUE_FLAGS.has(token)) { i += 1; continue; }
+      if (token.startsWith("-")) continue;
+      positional.push(token);
+    }
+    const missing = positional.filter((a) => !fs.existsSync(path.join(ROOT, a)));
+    examples.push({ line: trimmed, argv, runnable: missing.length === 0, missing });
+  });
+
+  check("README yields examples to run", examples.length > 0, "none found");
+  const runnable = examples.filter((e) => e.runnable);
+  check("at least the headline example is runnable from the repo",
+    runnable.length >= 1, `${runnable.length} of ${examples.length}`);
+
+  // 1. Against THIS build no example may exit 2. Exit 0 and exit 1 are both real
+  // answers — the headline example deliberately demonstrates a gate firing on a
+  // broken prefix, so demanding 0 would force the docs to show something safer
+  // and less true. Exit 2 is the one that means "I could not do the job".
+  const selfFailures = runnable.filter(
+    (e) => spawnSync(process.execPath, [CLI, ...e.argv], { encoding: "utf8" }).status === 2,
+  );
+  check("no runnable README example exits 2 on this build", selfFailures.length === 0,
+    selfFailures.map((e) => e.line).join(" | "));
+
+  // 2. Against the PUBLISHED tarball the behaviour must match what the README says.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-published-"));
+  const ver = meta.verified || "0.2.0";
+  let tarball = path.join(ROOT, `cacheproof-${ver}.tgz`);
+  let skipped = "";
+  if (!fs.existsSync(tarball)) {
+    const pack = spawnSync("npm", ["pack", `cacheproof@${ver}`, "--pack-destination", tmp], { encoding: "utf8" });
+    if (pack.status !== 0) {
+      skipped = (pack.stderr || pack.stdout || "npm pack failed").trim().split("\n").slice(-1)[0];
+    } else {
+      tarball = path.join(tmp, `cacheproof-${ver}.tgz`);
+    }
+  }
+  if (skipped) {
+    // Loud, never silent: a skipped instrument that says nothing is a green light
+    // nobody earned.
+    console.log(`  SKIP  published-tarball check — cannot obtain cacheproof@${ver}: ${skipped}`);
+    check("an offline skip states its reason", skipped.length > 0, "reason empty");
+  } else {
+    const unpack = path.join(tmp, "unpacked");
+    fs.mkdirSync(unpack, { recursive: true });
+    const untar = spawnSync("tar", ["xzf", tarball, "-C", unpack], { encoding: "utf8" });
+    check(`cacheproof@${ver} unpacks`, untar.status === 0, untar.stderr);
+    const publishedCli = path.join(unpack, "package", "dist", "cli.js");
+    check(`cacheproof@${ver} ships a cli`, fs.existsSync(publishedCli), publishedCli);
+
+    if (fs.existsSync(publishedCli)) {
+      const expectedExit = meta["expect-on-verified"] === "exit2" ? 2 : 0;
+      const wrong = [];
+      for (const e of runnable) {
+        const out = spawnSync(process.execPath, [publishedCli, ...e.argv], { encoding: "utf8" });
+        if (out.status !== expectedExit) wrong.push(`${e.line} -> exit ${out.status}, README says ${expectedExit}`);
+      }
+      check(`every README example behaves on cacheproof@${ver} as the README states (exit ${expectedExit})`,
+        wrong.length === 0, wrong.join(" | "));
+      check(`the published table really is the older one that makes exit ${expectedExit} true`,
+        expectedExit !== 2 || !JSON.stringify(
+          JSON.parse(fs.readFileSync(path.join(unpack, "package", "rates", "rates.json"), "utf8")).providers.anthropic.models
+        ).includes("claude-sonnet-5-5"),
+        "published table already carries the current id — the README warning is stale");
+    }
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 section("baseline wedge");
 
 {
