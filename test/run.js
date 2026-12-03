@@ -1077,6 +1077,52 @@ section("rate fields that nothing reads");
     `now read, remove the excuse: ${staleReasons.join(", ")}`);
 }
 
+section("a note cannot name a field the row does not carry");
+
+{
+  // This is the gap that let five notes keep referring to cache_write_multiplier
+  // after the field was deleted: the provenance rule only inspected
+  // `inferred_fields`, so prose naming a removed key sailed through, and a reader
+  // following the note looks for a field that is not there.
+  const fs = require("fs");
+  const table = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+  // Underscores are part of the prefix (`cache_write_multiplier`), so a pattern
+  // that stops at the first underscore silently extracts `write_per_mtok` and
+  // then reports it as an unknown field. My own control caught that.
+  const FIELD = /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:per_mtok|multiplier)\b/g;
+  const NOT_A_ROW_FIELD = new Set(["inferred_fields"]);
+
+  const dangling = [];
+  for (const [vendor, provider] of Object.entries(table.providers)) {
+    for (const [model, row] of Object.entries(provider.models)) {
+      const note = String(row.note || "");
+      for (const token of note.match(FIELD) || []) {
+        if (NOT_A_ROW_FIELD.has(token)) continue;
+        if (!Object.prototype.hasOwnProperty.call(row, token)) {
+          dangling.push(`${vendor}|${model}|note names "${token}", which the row does not carry`);
+        }
+      }
+    }
+  }
+  check("no note names a rate field the row does not carry", dangling.length === 0,
+    dangling.slice(0, 5).join(" | "));
+
+  const probe = (row) => {
+    const out = [];
+    for (const token of String(row.note || "").match(FIELD) || []) {
+      if (NOT_A_ROW_FIELD.has(token)) continue;
+      if (!Object.prototype.hasOwnProperty.call(row, token)) out.push(token);
+    }
+    return out;
+  };
+  check("the rule catches a note naming a deleted field",
+    probe({ note: "INFERRED (cache_write_multiplier): 1.25x", input_per_mtok: 2 }).includes("cache_write_multiplier"),
+    "did not flag the shipped shape");
+  check("and does not flag a note naming a field the row does carry",
+    probe({ note: "derived from cache_write_per_mtok", cache_write_per_mtok: 2.5 }).length === 0,
+    "false positive on a real field");
+}
+
 section("the README names the version that is actually on npm");
 
 {
