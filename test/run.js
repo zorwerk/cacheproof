@@ -1382,6 +1382,49 @@ section("README examples against the PUBLISHED tarball");
   check("no other file under src/ carries its own version literal",
     strays.length === 0, strays.slice(0, 4).join(" | "));
 
+  // A release record is a set of claims like any other. "Shipped work filed as
+  // unreleased" and "unreleased work filed as shipped" are the same defect in opposite
+  // directions, and both shipped inside the package, because CHANGELOG.md is in `files`.
+  // So each versioned section declares its publish commit and each bullet declares the
+  // commit that made it; a bullet whose commit is not an ancestor of the release it sits
+  // under is a claim that version does not contain.
+  const changelog = fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8");
+  const isAncestor = (a, b) => {
+    try { execFileSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: ROOT, stdio: "ignore" }); return true; }
+    catch { return false; }
+  };
+  const clBad = [];
+  const blocks = changelog.split(/^## /m).slice(1);
+  for (const block of blocks) {
+    const title = block.split("\n")[0].trim();
+    const versioned = /^\d+\.\d+\.\d+/.test(title);
+    const ships = (block.match(/<!--\s*ships:\s*([0-9a-f]{7,40})\s*-->/) || [])[1];
+    // Enforced from 0.3.0 forward, the releases this record can still be checked against:
+    // inventing a publish commit for 0.1.0 would be the same class of false claim.
+    const vm = title.match(/^(\d+)\.(\d+)\.(\d+)/);
+    const enforced = vm && (+vm[1] > 0 || +vm[2] > 3 || (+vm[2] === 3 && +vm[3] >= 0));
+    if (versioned && !enforced) continue;
+    if (versioned && !ships) { clBad.push(`${title}: no <!-- ships: SHA --> marker`); continue; }
+    if (!versioned && ships) { clBad.push(`${title}: an unversioned section declares a ship commit`); continue; }
+    if (!versioned) continue;
+    if (!isAncestor(ships, "HEAD")) { clBad.push(`${title}: ships ${ships}, which is not an ancestor of HEAD`); continue; }
+    // Annotation became mandatory at 0.3.1 — the first release whose record was machine-
+    // checked. Sections before that are still ancestry-checked for any bullet that does
+    // declare a commit; reconstructing a `by:` for every 0.3.0 bullet would be invented
+    // history, which is the thing this guard exists to prevent.
+    const strict = isAncestor("cbc6636", ships);
+    for (const line of block.split("\n")) {
+      if (!/^- /.test(line)) continue;
+      const by = (line.match(/<!--\s*by:\s*([0-9a-f]{7,40})\s*-->/) || [])[1];
+      if (!by) { if (strict) clBad.push(`${title}: a bullet declares no <!-- by: SHA --> — ${line.slice(0, 60)}`); continue; }
+      if (!isAncestor(by, ships)) {
+        clBad.push(`${title}: claims ${by}, which ${ships} does not contain — ${line.slice(0, 60)}`);
+      }
+    }
+  }
+  check("a version section claims only changes that version shipped",
+    clBad.length === 0, clBad.slice(0, 4).join(" | "));
+
   check("the prose names the release and date the marker records",
     readme.includes(`cacheproof@${meta.verified}`) && readme.includes(`**${meta.date}**`),
     `marker says ${meta.verified} on ${meta.date}; prose names neither together`);

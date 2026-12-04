@@ -2,37 +2,52 @@
 
 All notable changes to `cacheproof` will be documented in this file.
 
-## 0.3.2 — 2026-12-04
+## Unreleased
 
 ### Changed
-- **Every rate note now cites the page that actually prints the claim.** `gpt-4o` is no longer called "live" — its own page prints `Status: Deprecated` — so the note says the alias still prices while the vendor status is Deprecated. "Cache-write pricing is not an additive fee" is quoted from OpenAI's **prompt-caching guide**, not the pricing page, which never uses the word; Anthropic's free-refresh sentence is likewise the caching guide's, quoted verbatim. `claude-opus-4-1` (retired August 5, 2026) and `claude-opus-4` (retired June 15, 2026) cite `model-deprecations`, the only page that prints retirements, and `claude-opus-4-5` gained the deprecation note it never had: `Deprecated`, retiring January 22, 2027, replacement `claude-opus-5-5`.
-- **DeepSeek notes state what the page prints.** It printed three rates and no cache-write column on 2026-12-03, so the write column is recorded as this project's internal default — a write billed as an input — never a vendor rate. The peak window restores the vendor's "excluding Chinese public holidays", with holidays off-peak in full.
-- **`inferred_fields` describes the field, not the value**, which is what the suite enforces; a field appears when that field is not printed on the named page.
+- **The provenance header says "field is not printed"**, which is what the suite enforces — DeepSeek's `$0.30` write column is a field the page does not print even though the value also appears as the cache-miss rate. <!-- by: 697b078 -->
+- **`src/price.ts` no longer claims no vendor prints a cache-write rate.** OpenAI does publish 30m and 12h write columns; no write leg is priced because its cache is implicit and the pricer reads a write rate only on the explicit branch. <!-- by: 697b078 -->
+- **The gateway banner reads the version instead of inventing one** — a `0.3.2` install introduced itself as `v0.2.0`. Five hand-written literals became one constant in `src/version.ts`, guarded by two checks. <!-- by: 8c79a94 -->
 
 ### Added
-- **Two gates, both proved able to fail.** A row claiming `RETIRED` or `DEPRECATED` must cite `model-deprecations` — proved by stripping the citation and watching it fail, naming the row. And no sentence in `README.md` or `rates/rates.json` may assert what a vendor charges (`charges no`, `does not charge`, `no write fee`, `waives`, `free`), with no citation escape: the first version of that gate allowed one and a JSON note carrying three URLs let the banned sentence ride in beside them, so it was replaced rather than tuned.
-- **The README's prose and its example marker are compared** — the prose had claimed verification of `0.3.2` on a date before `0.3.2` existed.
+- **The README's prose and its example marker are compared** — the prose had claimed verification of `0.3.2` on a date before `0.3.2` existed. <!-- by: 697b078 -->
+- **A section of this file may not claim a change absent from the release it names**: every versioned section declares its publish commit and every bullet declares the commit that made it, and the suite refuses any bullet whose commit is not an ancestor of the release. <!-- by: 697b078 -->
 
 ### Fixed
-- **The latency row distinguishes an added figure from an absolute one:** `+0.54 ms added` (the extra time the proxy puts in front of a fetch) beside `0.54 ms absolute` (the whole time a cached hit takes) previously printed two identical numbers for different quantities, unlabelled.
+- **The DeepSeek provider note no longer states the same sentence twice.** <!-- by: 697b078 -->
 
-## 0.3.1 — 2026-12-04
-
-### Added
-- **`cacheproof usage` (checkpoint 1):** reads a provider `usage` payload and prints the five token classes — input, cache-read, cache-write, output, reasoning — each with the path it came from. No pricing at this checkpoint.
-- **`test/provider-usage/`:** three real provider payloads with their provenance, and `CAPTURE.md` recording per-call origin — provider, model id, call time, and the rates blob any pricing of them will use.
+## 0.3.2 — 2026-12-04
+<!-- ships: 844bd6f -->
 
 ### Changed
-- **Rate table:** removed `cache_read_multiplier` and `cache_write_multiplier`, twin fields the pricer never read, from the schema (`ModelRate`) and the data, together with the `inferred_fields` entries that named them. Nothing that prices consulted either one; a cache hit bills `cache_read_per_mtok`.
-- **README:** the QA seal sentence now states what it certified — release integrity: the anchor commit, the tarball's sha256 and the check suite — and states that it certifies no latency figure. Three vendor latency rows with no instrument anywhere in the tree were removed rather than sourced after the fact, the `30x–60x` comparison was withdrawn, and the headline transcript is regenerated from a real run instead of relabelled.
-- **`CACHEPROOF_ALLOW_OFFLINE`** is documented above `npm test`, including that an accepted offline run still prints and counts the skip.
+- **Every rate note now cites the page that actually prints the claim.** `gpt-4o` is no longer called "live" — its own page prints `Status: Deprecated` — so the note says the alias still prices while the vendor status is Deprecated. "Cache-write pricing is not an additive fee" is quoted from OpenAI's **prompt-caching guide**, not the pricing page, which never uses the word; Anthropic's free-refresh sentence is likewise the caching guide's, quoted verbatim. `claude-opus-4-1` (retired August 5, 2026) and `claude-opus-4` (retired June 15, 2026) cite `model-deprecations`, the only page that prints retirements, and `claude-opus-4-5` gained the deprecation note it never had: `Deprecated`, retiring January 22, 2027, replacement `claude-opus-5-5`. <!-- by: fab3f55 -->
+- **DeepSeek notes state what the page prints.** It printed three rates and no cache-write column on 2026-12-03, so the write column is recorded as this project's internal default — a write billed as an input — never a vendor rate. The peak window restores the vendor's "excluding Chinese public holidays", with holidays off-peak in full. <!-- by: 098d973 -->
+
+### Added
+- **Two gates, both proved able to fail.** A row claiming `RETIRED` or `DEPRECATED` must cite `model-deprecations` — proved by stripping the citation and watching it fail, naming the row. And no sentence in `README.md` or `rates/rates.json` may assert what a vendor charges (`charges no`, `does not charge`, `no write fee`, `waives`, `free`), with no citation escape: the first version of that gate allowed one and a JSON note carrying three URLs let the banned sentence ride in beside them, so it was replaced rather than tuned. <!-- by: 280d636 -->
+
+### Fixed
+- **The latency row distinguishes an added figure from an absolute one:** `+0.54 ms added` (the extra time the proxy puts in front of a fetch) beside `0.54 ms absolute` (the whole time a cached hit takes) previously printed two identical numbers for different quantities, unlabelled. <!-- by: e88c419 -->
+
+## 0.3.1 — 2026-12-04
+<!-- ships: cbc6636 -->
+
+### Added
+- **`cacheproof usage` (checkpoint 1):** reads a provider `usage` payload and prints the five token classes — input, cache-read, cache-write, output, reasoning — each with the path it came from. No pricing at this checkpoint. <!-- by: 48df652 -->
+- **`test/provider-usage/`:** three real provider payloads with their provenance, and `CAPTURE.md` recording per-call origin — provider, model id, call time, and the rates blob any pricing of them will use. <!-- by: 5c4c04b -->
+
+### Changed
+- **Rate table:** removed `cache_read_multiplier` and `cache_write_multiplier`, twin fields the pricer never read, from the schema (`ModelRate`) and the data, together with the `inferred_fields` entries that named them. Nothing that prices consulted either one; a cache hit bills `cache_read_per_mtok`. <!-- by: e17d47d -->
+- **README:** the QA seal sentence now states what it certified — release integrity: the anchor commit, the tarball's sha256 and the check suite — and states that it certifies no latency figure. Three vendor latency rows with no instrument anywhere in the tree were removed rather than sourced after the fact, the `30x–60x` comparison was withdrawn, and the headline transcript is regenerated from a real run instead of relabelled. <!-- by: a7e5fa6 -->
 
 ## 0.3.0 — 2026-12-03
+<!-- ships: 6820ff2 -->
 
 ### Not in this release
 - **`cache_read_multiplier` is still present in the rate table.** A follow-up branch removes it as a field the pricer never read; that change is not certified, so it is not in this cut. Every row carries a correct value and the suite cross-checks it against the price, so the table is coherent as shipped.
 
 ### Added
+- **`CACHEPROOF_ALLOW_OFFLINE` is documented above `npm test`** — what the hatch does, why offline CI needs it, and that an accepted offline run still prints and counts the skip. <!-- by: f21342f -->
 - **`--write-baseline` / `--baseline` / `--fail-on-new-miss`:** record the misses you already have, then fail a run only on a finding the baseline has never seen. Keyed on rule + changed paths, never on the byte offset, so ordinary prompt edits do not resurrect every old finding. Known findings exit 0 and say so; new ones exit 1; cannot-decide still exits 2.
 - **`action.yml`:** composite GitHub Action with `before` / `after` / `baseline` / `update-baseline` inputs, writing the JSON report on every run including a failing one. Its body lives in `scripts/action-run.sh` so it is executable and tested locally.
 
