@@ -15,8 +15,8 @@ Offline. Zero runtime dependencies. No API key, no network, no telemetry, no pro
 > (`claude-sonnet-5-5`, `gpt-6.1-sol`, `deepseek-v4.1-flash`) from the rate table dated **2026-12-03**.
 > `cacheproof@0.2.0` is **deprecated** and its table predates these model ids (running them on `0.2.0`
 > exits 2 with `model "…" is not in the rate table`); **`cacheproof@0.3.2`** and later price them.
-> Verified against `cacheproof@0.3.2` on **2026-12-03** (`not-exit2` — the headline check fires with
-> exit 1 as intended); The published tarball these examples were last re-run against is `cacheproof@0.3.0`, on 2026-12-04; the next release carries the same code path.
+> Verified against `cacheproof@0.3.0` on **2026-12-04** (`not-exit2` — the headline check fires with
+> exit 1 as intended; the published tarball is unpacked and re-run, never trusted from `dist/`).
 > `npm test` re-runs these examples against the published tarball and fails if
 > behaviour diverges.
 >

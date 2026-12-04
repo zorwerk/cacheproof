@@ -2,11 +2,30 @@
 
 All notable changes to `cacheproof` will be documented in this file.
 
-## Unreleased
+## 0.3.2 — 2026-12-04
 
 ### Changed
-- **Rate table:** removed the unused `cache_read_multiplier` and `cache_write_multiplier` fields from the schema (`ModelRate`) and data (`rates/rates.json`), along with the obsolete `inferred_fields: ["cache_write_multiplier"]` entries on the five OpenAI rows whose 30m write rates are published columns.
-- **README:** pointed Install at the unversioned npm package page and named `0.3.0` as the current release, updated the example version-requirement marker to `verified=0.3.0` (`not-exit2`), and refreshed the headline transcript to the live output.
+- **Every rate note now cites the page that actually prints the claim.** `gpt-4o` is no longer called "live" — its own page prints `Status: Deprecated` — so the note says the alias still prices while the vendor status is Deprecated. "Cache-write pricing is not an additive fee" is quoted from OpenAI's **prompt-caching guide**, not the pricing page, which never uses the word; Anthropic's free-refresh sentence is likewise the caching guide's, quoted verbatim. `claude-opus-4-1` (retired August 5, 2026) and `claude-opus-4` (retired June 15, 2026) cite `model-deprecations`, the only page that prints retirements, and `claude-opus-4-5` gained the deprecation note it never had: `Deprecated`, retiring January 22, 2027, replacement `claude-opus-5-5`.
+- **DeepSeek notes state what the page prints.** It printed three rates and no cache-write column on 2026-12-03, so the write column is recorded as this project's internal default — a write billed as an input — never a vendor rate. The peak window restores the vendor's "excluding Chinese public holidays", with holidays off-peak in full.
+- **`inferred_fields` describes the field, not the value**, which is what the suite enforces; a field appears when that field is not printed on the named page.
+
+### Added
+- **Two gates, both proved able to fail.** A row claiming `RETIRED` or `DEPRECATED` must cite `model-deprecations` — proved by stripping the citation and watching it fail, naming the row. And no sentence in `README.md` or `rates/rates.json` may assert what a vendor charges (`charges no`, `does not charge`, `no write fee`, `waives`, `free`), with no citation escape: the first version of that gate allowed one and a JSON note carrying three URLs let the banned sentence ride in beside them, so it was replaced rather than tuned.
+- **The README's prose and its example marker are compared** — the prose had claimed verification of `0.3.2` on a date before `0.3.2` existed.
+
+### Fixed
+- **The latency row distinguishes an added figure from an absolute one:** `+0.54 ms added` (the extra time the proxy puts in front of a fetch) beside `0.54 ms absolute` (the whole time a cached hit takes) previously printed two identical numbers for different quantities, unlabelled.
+
+## 0.3.1 — 2026-12-04
+
+### Added
+- **`cacheproof usage` (checkpoint 1):** reads a provider `usage` payload and prints the five token classes — input, cache-read, cache-write, output, reasoning — each with the path it came from. No pricing at this checkpoint.
+- **`test/provider-usage/`:** three real provider payloads with their provenance, and `CAPTURE.md` recording per-call origin — provider, model id, call time, and the rates blob any pricing of them will use.
+
+### Changed
+- **Rate table:** removed `cache_read_multiplier` and `cache_write_multiplier`, twin fields the pricer never read, from the schema (`ModelRate`) and the data, together with the `inferred_fields` entries that named them. Nothing that prices consulted either one; a cache hit bills `cache_read_per_mtok`.
+- **README:** the QA seal sentence now states what it certified — release integrity: the anchor commit, the tarball's sha256 and the check suite — and states that it certifies no latency figure. Three vendor latency rows with no instrument anywhere in the tree were removed rather than sourced after the fact, the `30x–60x` comparison was withdrawn, and the headline transcript is regenerated from a real run instead of relabelled.
+- **`CACHEPROOF_ALLOW_OFFLINE`** is documented above `npm test`, including that an accepted offline run still prints and counts the skip.
 
 ## 0.3.0 — 2026-12-03
 

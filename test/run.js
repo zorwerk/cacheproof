@@ -1354,6 +1354,12 @@ section("README examples against the PUBLISHED tarball");
   check("the marker names a minimum version", Boolean(meta.min), JSON.stringify(meta));
   check("the marker names the release it was verified against", Boolean(meta.verified), JSON.stringify(meta));
   check("the marker names the date of that verification", Boolean(meta.date), JSON.stringify(meta));
+  // The prose and the marker are two statements of one fact, and nothing compared them:
+  // the README claimed verification of 0.3.2 on a date before 0.3.2 existed.
+  check("the prose names the release and date the marker records",
+    readme.includes(`cacheproof@${meta.verified}`) && readme.includes(`**${meta.date}**`),
+    `marker says ${meta.verified} on ${meta.date}; prose names neither together`);
+
   check("the marker states the expected behaviour on that release",
     ["exit2", "exit0", "not-exit2"].includes(meta["expect-on-verified"]), meta["expect-on-verified"]);
   check("and the requirement is VISIBLE prose, not only a comment",

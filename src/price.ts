@@ -162,8 +162,11 @@ export function estimateFromBytes(prefixBytes: number, totalBytes: number): Pric
  * explicit (Anthropic): a miss bills the WHOLE request at the cache-write rate —
  * that is the 1.25x trap — while a hit bills the prefix at the read rate and the
  * tail at input rate.
- * implicit (OpenAI, DeepSeek): neither vendor page states a cache-write rate, so no
- * write leg exists; a miss is plain input, a hit bills the prefix at the cached-input rate.
+ * implicit (OpenAI, DeepSeek): no write leg is priced here. OpenAI does publish 30m and
+ * 12h write columns, but its cache is implicit and this pricer reads a write rate only
+ * on the explicit branch; DeepSeek printed no cache-write column on 2026-12-03, and the
+ * write rate recorded for it is this project's internal default. Either way a miss is
+ * plain input and a hit bills the prefix at the cached-input rate.
  */
 export function computePrice(input: PriceInput, rate: ModelRate, cacheMode: "explicit" | "implicit"): Price {
   const prefixTokens = Math.max(0, Math.round(input.prefixTokens));
