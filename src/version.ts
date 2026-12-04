@@ -8,4 +8,4 @@
  * consumer imports this, and `npm test` asserts it equals package.json and that no other
  * file under src/ carries a version literal.
  */
-export const VERSION = "0.3.2";
+export const VERSION = "0.3.3";

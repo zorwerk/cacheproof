@@ -1,6 +1,6 @@
 {
   "name": "cacheproof",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Find the byte that killed your prompt cache \u2014 and what it cost.",
   "repository": {
     "type": "git",

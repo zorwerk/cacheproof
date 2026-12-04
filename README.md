@@ -27,7 +27,7 @@ which is the gate doing its job. A `1` here is the tool working, not a failure.
 
 ```
 $ cacheproof check samples/008.json samples/009.json --calls 18420 --model claude-sonnet-5-5
-cacheproof 0.3.2 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
+cacheproof 0.3.3 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
 provider anthropic · model claude-sonnet-5-5 · breakpoint system[0]
 
 request A  916 B canonical (~229 tokens, estimated)
@@ -58,7 +58,7 @@ That transcript is the real output of the command above, run against the two fil
 
 ## Install
 
-Published on npm at <https://www.npmjs.com/package/cacheproof> — **`0.3.2` is the current release**. One command, no clone:
+Published on npm at <https://www.npmjs.com/package/cacheproof> — **`0.3.3` is the current release**. One command, no clone:
 
 ```bash
 npx cacheproof check a.json b.json --model claude-sonnet-5-5     # one-shot, nothing installed globally
@@ -68,9 +68,9 @@ Verify that what you install is the artifact that was audited. The two commands 
 of whichever release you are installing:
 
 ```
-$ npm view cacheproof@0.3.2 dist.shasum dist.integrity      # what the registry says it serves
-$ npm pack cacheproof@0.3.2 --pack-destination /tmp         # what you actually downloaded
-$ sha256sum /tmp/cacheproof-0.3.2.tgz                       # its sha256, for your own records
+$ npm view cacheproof@0.3.3 dist.shasum dist.integrity      # what the registry says it serves
+$ npm pack cacheproof@0.3.3 --pack-destination /tmp         # what you actually downloaded
+$ sha256sum /tmp/cacheproof-0.3.3.tgz                       # its sha256, for your own records
 ```
 
 The registry's `dist.integrity` must equal the sha512 of the tarball you downloaded. **This page cannot
@@ -373,7 +373,7 @@ Pin the source instead when you want bytes that cannot move with a dist-tag:
 - name: build cacheproof
   run: |
     git clone https://github.com/zorwerk/cacheproof.git tools/cacheproof
-    cd tools/cacheproof && git checkout v0.3.2 && npm ci && npm run build
+    cd tools/cacheproof && git checkout v0.3.3 && npm ci && npm run build
 
 - name: prompt cache did not regress
   run: |
