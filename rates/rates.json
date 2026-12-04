@@ -12,7 +12,7 @@
     "anthropic": {
       "default_model": "claude-3-5-sonnet",
       "cache_mode": "explicit",
-      "note": "Explicit cache_control breakpoints. VERIFIED 2026-12-03: a 5-minute write bills at 1.25x input, a 1-hour write at 2x input, and cache reads/refreshes bill at 0.1x (Opus 5 / Opus 4.x), 0.05x (Opus 5.5 / Sonnet 5.5) or 0.025x (Fable 5.2 / Mythos 5.2) of input. The lifetime is the prompt-caching guide's statement, not the pricing page's (platform.claude.com/docs/en/build-with-claude/prompt-caching): \"By default, the cache has a 5-minute lifetime. The cache is refreshed for no additional cost each time the cached content is used.\" The TTL is not ours to set. Default model is left at claude-3-5-sonnet on purpose: changing it would silently move the price for every caller who does not pass --model.",
+      "note": "Explicit cache_control breakpoints. VERIFIED 2026-12-03: a 5-minute write bills at 1.25x input, a 1-hour write at 2x input, and cache reads/refreshes bill at 0.1x (Opus 5 / Opus 4.x), 0.05x (Opus 5.5 / Sonnet 5.5) or 0.025x (Fable 5.2 / Mythos 5.2) of input. The lifetime is the prompt-caching guide's statement, not the pricing page's (https://platform.claude.com/docs/en/build-with-claude/prompt-caching): \"By default, the cache has a 5-minute lifetime. The cache is refreshed for no additional cost each time the cached content is used.\" The TTL is not ours to set. Default model is left at claude-3-5-sonnet on purpose: changing it would silently move the price for every caller who does not pass --model.",
       "models": {
         "claude-3-5-sonnet": {
           "input_per_mtok": 3.0,
@@ -140,7 +140,7 @@
           "cache_write_1h_per_mtok": 10.0,
           "cache_write_1h_multiplier": 2.0,
           "provenance": "verified",
-          "note": "DEPRECATED by the vendor — still functional, no longer recommended, and it has a retirement date. Anthropic notified on 2026-11-23; retirement is 2027-01-22, replacement claude-opus-5-5 (platform.claude.com/docs/en/about-claude/model-deprecations, row claude-opus-4-5-20251101: Deprecated). The page states the retirement includes claude-opus-4-5, the same model's ID without a date, so this row is included. The rates below are current until then; a caller pricing it today should be planning the move."
+          "note": "DEPRECATED by the vendor — still functional, no longer recommended, and it has a retirement date. Anthropic notified on November 23, 2026; the page prints a retirement date of January 22, 2027, replacement claude-opus-5-5 (https://platform.claude.com/docs/en/about-claude/model-deprecations, row claude-opus-4-5-20251101: Deprecated). The page states the retirement includes claude-opus-4-5, the same model's ID without a date, so this row is included. The rates below are current until then; a caller pricing it today should be planning the move."
         },
         "claude-opus-4-1": {
           "input_per_mtok": 15.0,
@@ -148,7 +148,7 @@
           "cache_read_per_mtok": 1.5,
           "cache_write_1h_per_mtok": 30.0,
           "cache_write_1h_multiplier": 2.0,
-          "note": "RETIRED by the vendor — no longer offered for new traffic. Anthropic notified on 2026-06-05 and retired it on 2026-08-05, recommending claude-opus-4-8 (platform.claude.com/docs/en/about-claude/model-deprecations, row claude-opus-4-1-20250805: Retired). Retained so a historical capture still prices at the rate it was actually billed. Do not treat as a current option.",
+          "note": "RETIRED by the vendor — no longer offered for new traffic. Anthropic notified on June 5, 2026 and retired it on August 5, 2026, recommending claude-opus-4-8 (https://platform.claude.com/docs/en/about-claude/model-deprecations, row claude-opus-4-1-20250805: Retired). Retained so a historical capture still prices at the rate it was actually billed. Do not treat as a current option.",
           "provenance": "verified"
         },
         "claude-opus-4": {
@@ -157,7 +157,7 @@
           "cache_read_per_mtok": 1.5,
           "cache_write_1h_per_mtok": 30.0,
           "cache_write_1h_multiplier": 2.0,
-          "note": "RETIRED by the vendor — no longer offered for new traffic. Anthropic notified on 2026-04-14 and retired it on 2026-06-15, recommending claude-opus-4-8 (platform.claude.com/docs/en/about-claude/model-deprecations, row claude-opus-4-20250514: Retired). Retained so a historical capture still prices at the rate it was actually billed. Do not treat as a current option.",
+          "note": "RETIRED by the vendor — no longer offered for new traffic. Anthropic notified on April 14, 2026 and retired it on June 15, 2026, recommending claude-opus-4-8 (https://platform.claude.com/docs/en/about-claude/model-deprecations, row claude-opus-4-20250514: Retired). Retained so a historical capture still prices at the rate it was actually billed. Do not treat as a current option.",
           "provenance": "verified"
         }
       }
@@ -166,14 +166,14 @@
       "default_model": "gpt-4o",
       "cache_mode": "implicit",
       "implicit_prefix_min_tokens": 1024,
-      "note": "Automatic prefix caching, enabled by default. VERIFIED 2026-12-03 at the API docs pricing page, which publishes prompt-caching rates in their own columns: **cached input**, **30m write** and **12h write** per model. Cached input runs 0.05x-0.10x of input; the 30m write is 1.25x input and the 12h write 2.5x input. Cache-write billing is not an additive fee, and that sentence is the prompt-caching guide's, not the pricing page's (developers.openai.com/api/docs/guides/prompt-caching): \"Cache-write pricing is not an additive fee: input tokens use the uncached-input, cached-input, or cache-write rate.\" An input token bills at exactly one of those three rates. This table stores the 30m write as cache_write_per_mtok and records the 12h write per row.",
+      "note": "Automatic prefix caching, enabled by default. VERIFIED 2026-12-03 at the API docs pricing page, which publishes prompt-caching rates in their own columns: **cached input**, **30m write** and **12h write** per model. Cached input runs 0.05x-0.10x of input; the 30m write is 1.25x input and the 12h write 2.5x input. Cache-write billing is not an additive fee, and that sentence is the prompt-caching guide's, not the pricing page's (https://developers.openai.com/api/docs/guides/prompt-caching): \"Cache-write pricing is not an additive fee: input tokens use the uncached-input, cached-input, or cache-write rate.\" An input token bills at exactly one of those three rates. This table stores the 30m write as cache_write_per_mtok and records the 12h write per row.",
       "models": {
         "gpt-4o": {
           "input_per_mtok": 2.5,
           "cache_write_per_mtok": 0,
           "cache_read_per_mtok": 1.25,
           "output_per_mtok": 10.0,
-          "note": "VERIFIED 2026-12-03 at developers.openai.com/api/docs/models/gpt-4o: $2.50 input / $1.25 cached / $10.00 output. The alias still prices, but the vendor's page for it prints **Status: Deprecated**, and its dated snapshots (gpt-4o-2024-08-06, gpt-4o-2024-11-20) are marked Deprecated while gpt-4o-2024-05-13 is Shut down. Pricing it is correct; treating it as a current choice is not. Its 0.5x cached rate is CORRECT for this model. The defect was never this row: it was applying 0.5x to every OpenAI model, when 2026 ids such as gpt-6.1-sol read at 0.05x. An earlier revision of this table wrongly marked the row LEGACY and absent from the vendor page; both claims were false. That model page prints no write column at all, so cache_write is recorded as 0 marked 'not published': an absence of data, not a statement that a write costs nothing. The value is inert because openai.cache_mode is implicit and computePrice only reads a write rate on the explicit branch.",
+          "note": "VERIFIED 2026-12-03 at https://developers.openai.com/api/docs/models/gpt-4o: $2.50 input / $1.25 cached / $10.00 output. The alias still prices, but the vendor's page for it prints **Status: Deprecated**, and its dated snapshots (gpt-4o-2024-08-06, gpt-4o-2024-11-20) are marked Deprecated while gpt-4o-2024-05-13 is Shut down. Pricing it is correct; treating it as a current choice is not. Its 0.5x cached rate is CORRECT for this model. The defect was never this row: it was applying 0.5x to every OpenAI model, when 2026 ids such as gpt-6.1-sol read at 0.05x. An earlier revision of this table wrongly marked the row LEGACY and absent from the vendor page; both claims were false. On 2026-12-03 that model page printed no write column at all, so cache_write is recorded as 0 marked 'not published': an absence of data, not a statement that a write costs nothing. The value is inert because openai.cache_mode is implicit and computePrice only reads a write rate on the explicit branch.",
           "provenance": "verified"
         },
         "gpt-6.1-sol": {
@@ -233,7 +233,7 @@
       "default_model": "deepseek-flash",
       "cache_mode": "implicit",
       "implicit_prefix_min_tokens": 0,
-      "note": "Implicit on-disk context cache, exact prefix match, no write fee. VERIFIED 2026-12-03: a cache MISS bills input at the miss rate, a cache HIT bills the cached prefix at the hit rate, and off-peak hours are half of peak. Peak hours are 01:00-04:00 and 06:00-10:00 UTC, Monday through Friday, EXCLUDING Chinese public holidays; all other hours are off-peak, including weekends and Chinese public holidays in full (the vendor's own footnote). This table uses PEAK rates so a cost estimate is never optimistic.",
+      "note": "Implicit on-disk context cache, exact prefix match. VERIFIED 2026-12-03 at https://api-docs.deepseek.com/quick_start/pricing: on that date the page printed no cache-write column and stated no write-billing policy, so this table's write rate is OUR internal default (a write billed as an input), never a vendor rate. A cache MISS bills input at the miss rate, a cache HIT bills the cached prefix at the hit rate, and off-peak hours are half of peak. a cache MISS bills input at the miss rate, a cache HIT bills the cached prefix at the hit rate, and off-peak hours are half of peak. Peak hours are 01:00-04:00 and 06:00-10:00 UTC, Monday through Friday, EXCLUDING Chinese public holidays; all other hours are off-peak, including weekends and Chinese public holidays in full (the vendor's own footnote). This table uses PEAK rates so a cost estimate is never optimistic.",
       "models": {
         "deepseek-flash": {
           "input_per_mtok": 0.3,
@@ -249,7 +249,7 @@
             "deepseek-v4-1-flash"
           ],
           "provenance": "verified",
-          "note": "VERIFIED 2026-12-03 at api-docs.deepseek.com/quick_start/pricing — the page prints three rates (input, cache-read, output), and off-peak halves them. It states no cache-write fee, so the write column here is INFERRED (cache_write_per_mtok): it assumes a write bills at the input rate. That is an assumption, not a vendor statement — nothing on the page confirms how a write is billed.",
+          "note": "VERIFIED 2026-12-03 at https://api-docs.deepseek.com/quick_start/pricing — the page prints three rates (input, cache-read, output), and off-peak halves them. On 2026-12-03 it stated no cache-write fee, so the write column here is INFERRED (cache_write_per_mtok): it assumes a write bills at the input rate. That is an assumption, not a vendor statement — nothing on the page confirms how a write is billed.",
           "inferred_fields": [
             "cache_write_per_mtok"
           ]
@@ -268,7 +268,7 @@
             "deepseek-v4-1-pro"
           ],
           "provenance": "verified",
-          "note": "VERIFIED 2026-12-03 at api-docs.deepseek.com/quick_start/pricing — the page prints three rates (input, cache-read, output), and off-peak halves them. It states no cache-write fee, so the write column here is INFERRED (cache_write_per_mtok): it assumes a write bills at the input rate. That is an assumption, not a vendor statement — nothing on the page confirms how a write is billed.",
+          "note": "VERIFIED 2026-12-03 at https://api-docs.deepseek.com/quick_start/pricing — the page prints three rates (input, cache-read, output), and off-peak halves them. On 2026-12-03 it stated no cache-write fee, so the write column here is INFERRED (cache_write_per_mtok): it assumes a write bills at the input rate. That is an assumption, not a vendor statement — nothing on the page confirms how a write is billed.",
           "inferred_fields": [
             "cache_write_per_mtok"
           ]

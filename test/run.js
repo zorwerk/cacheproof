@@ -901,17 +901,21 @@ section("rate provenance is a rule the data can fail");
   // The permanent claim gate. Words that assert what a vendor charges must carry the
   // page that says it, on the same line. It exists because "the vendor charges no write
   // fee" shipped inside a published package for a page that says no such thing.
-  const CLAIM = /charges no|does not charge|free|waives/i;
+  // Unconditional, with no citation escape. The first version required a URL on the
+  // same line — and a JSON note is one long line carrying three URLs, so "no write fee"
+  // rode in beside them and the gate stayed green. The lesson is not "add a URL check",
+  // it is that a citation cannot redeem a sentence the cited page does not contain:
+  // these phrases assert what a vendor charges, no vendor page here says them, so they
+  // are banned outright. Shipping one means editing this list, which review can see.
+  const CLAIM = /charges no|does not charge|no write fee|\bwaives\b|\bfree\b/i;
   const claimHits = [];
   for (const file of ["README.md", "rates/rates.json"]) {
     const text = fs.readFileSync(path.join(ROOT, file), "utf8");
     text.split("\n").forEach((line, i) => {
-      if (CLAIM.test(line) && !/https?:\/\//.test(line)) {
-        claimHits.push(`${file}:${i + 1}| ${line.trim().slice(0, 90)}`);
-      }
+      if (CLAIM.test(line)) claimHits.push(`${file}:${i + 1}| ${line.trim().slice(0, 90)}`);
     });
   }
-  check("a claim about what a vendor charges carries the page that says it",
+  check("no sentence asserts what a vendor charges unless the vendor page says it",
     claimHits.length === 0, claimHits.slice(0, 4).join(" | "));
 
   check("a row claiming a retirement cites the page that prints retirements",

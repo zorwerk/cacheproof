@@ -162,8 +162,8 @@ export function estimateFromBytes(prefixBytes: number, totalBytes: number): Pric
  * explicit (Anthropic): a miss bills the WHOLE request at the cache-write rate —
  * that is the 1.25x trap — while a hit bills the prefix at the read rate and the
  * tail at input rate.
- * implicit (OpenAI, DeepSeek): no write fee; a miss is plain input, a hit bills
- * the prefix at the cached-input rate.
+ * implicit (OpenAI, DeepSeek): neither vendor page states a cache-write rate, so no
+ * write leg exists; a miss is plain input, a hit bills the prefix at the cached-input rate.
  */
 export function computePrice(input: PriceInput, rate: ModelRate, cacheMode: "explicit" | "implicit"): Price {
   const prefixTokens = Math.max(0, Math.round(input.prefixTokens));
