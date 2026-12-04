@@ -1105,6 +1105,16 @@ section("a performance claim about a third party needs a source");
   check("the QA seal sentence states it certifies no latency figure",
     /certif(?:y|ies) no latency/i.test(seal), seal.replace(/\s+/g, " ").slice(0, 140));
 
+  // Two identical values for different quantities restarted the trust problem
+  // once already: "+0.54 ms" overhead beside "0.54 ms" hit TTFT. The columns must
+  // say which is a delta and which is a total.
+  const row = (readme.match(/^\| \*\*Cacheproof v[0-9.]+\*\*.*$/m) || [""])[0];
+  check("the latency row distinguishes an added figure from an absolute one",
+    /added/i.test(row) && /absolute/i.test(row), row.slice(0, 140));
+  check("and the page explains that the two 0.54 figures are different quantities",
+    /different quantities/i.test(readme) && /delta/i.test(readme) && /total/i.test(readme),
+    "no delta/total explanation");
+
   // No unsourced speed-up ratio against "traditional gateways".
   check("no unsourced speed-up ratio is claimed against other gateways",
     !/\d+\s*x\s*[–-]\s*\d+\s*x\s+faster/i.test(readme),

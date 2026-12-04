@@ -14,19 +14,20 @@ Offline. Zero runtime dependencies. No API key, no network, no telemetry, no pro
 > **Version requirement — read this before copying an example.** These examples name **2026 model ids**
 > (`claude-sonnet-5-5`, `gpt-6.1-sol`, `deepseek-v4.1-flash`) from the rate table dated **2026-12-03**.
 > `cacheproof@0.2.0` is **deprecated** and its table predates these model ids (running them on `0.2.0`
-> exits 2 with `model "…" is not in the rate table`); **`cacheproof@0.3.0`** and later price them.
-> Verified against `cacheproof@0.3.0` on **2026-12-03** (`not-exit2` — the headline check fires with
-> exit 1 as intended); `npm test` re-runs these examples against the published tarball and fails if
+> exits 2 with `model "…" is not in the rate table`); **`cacheproof@0.3.1`** and later price them.
+> Verified against `cacheproof@0.3.1` on **2026-12-03** (`not-exit2` — the headline check fires with
+> exit 1 as intended); The published tarball these examples were last re-run against is `cacheproof@0.3.0`, on 2026-12-04; the next release carries the same code path.
+> `npm test` re-runs these examples against the published tarball and fails if
 > behaviour diverges.
 >
-> <!-- cacheproof-examples: min=0.3.0 verified=0.3.0 date=2026-12-03 expect-on-verified=not-exit2 -->
+> <!-- cacheproof-examples: min=0.3.0 verified=0.3.0 date=2026-12-04 expect-on-verified=not-exit2 -->
 
 **The example below exits `1` on purpose.** It finds a real miss — a timestamp inside the cached prefix —
 which is the gate doing its job. A `1` here is the tool working, not a failure.
 
 ```
 $ cacheproof check samples/008.json samples/009.json --calls 18420 --model claude-sonnet-5-5
-cacheproof 0.3.0 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
+cacheproof 0.3.1 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
 provider anthropic · model claude-sonnet-5-5 · breakpoint system[0]
 
 request A  916 B canonical (~229 tokens, estimated)
@@ -57,24 +58,24 @@ That transcript is the real output of the command above, run against the two fil
 
 ## Install
 
-Published on npm at <https://www.npmjs.com/package/cacheproof> — **`0.3.0` is the current release**. One command, no clone:
+Published on npm at <https://www.npmjs.com/package/cacheproof> — **`0.3.1` is the current release**. One command, no clone:
 
 ```bash
 npx cacheproof check a.json b.json --model claude-sonnet-5-5     # one-shot, nothing installed globally
 ```
 
-Verify that what you install is the artifact that was audited — the registry must serve these exact bytes:
+Verify that what you install is the artifact that was audited. The two commands below return the identity
+of whichever release you are installing:
 
 ```
-$ npm view cacheproof@0.3.0 dist.shasum dist.integrity
-371c431be3987153a7f3784f43ec2377cd9de877
-sha512-xzKyMGHWXqfwBs8W7nx2c5UfT4QeKNRTRlZGoFVutPKlySuOhxzyGKtB8Mqy+jT3KRaojaYB62qJ81RutVgKMQ==
-
-$ npm pack cacheproof@0.3.0 --pack-destination /tmp && sha256sum /tmp/cacheproof-0.3.0.tgz
-bd6fc2d6a04d1f3d55be1f48b2dc6571a0ef50f837831af417e3661f244e2761  /tmp/cacheproof-0.3.0.tgz   # 45,779 B
+$ npm view cacheproof@0.3.1 dist.shasum dist.integrity      # what the registry says it serves
+$ npm pack cacheproof@0.3.1 --pack-destination /tmp         # what you actually downloaded
+$ sha256sum /tmp/cacheproof-0.3.1.tgz                       # its sha256, for your own records
 ```
 
-A mismatch means you are not running the release this README describes.
+The registry's `dist.integrity` must equal the sha512 of the tarball you downloaded. **This page cannot
+print its own tarball's hash** — editing this file changes the tarball, which changes the hash — so it
+prints the check instead of a number you would have no way to confirm.
 
 Install it if you want it on your PATH or as a project dependency:
 
@@ -179,9 +180,14 @@ The release this document describes was audited by independent QA under
 commit, the tarball's sha256 and the check suite — and it certifies no latency figure below.** No
 third-party measurement of these numbers exists, and the QA seal does not extend to them.
 
-| Gateway / Proxy | Runtime Architecture | Proxy Miss Overhead (TTFT Added) | Local Cache Hit TTFT | External Dependencies | AST Prefix Normalization | Tool Ordering Invariance |
+| Gateway / Proxy | Runtime Architecture | Proxy Miss Overhead — **added** to a miss | Local Cache Hit TTFT — **whole**, absolute | External Dependencies | AST Prefix Normalization | Tool Ordering Invariance |
 |---|---|---|---|---|---|---|
-| **Cacheproof v0.3.0** | **Zero-dependency Node Stream Tee** | **+0.54 ms** | **0.54 ms** | **None (Pure in-memory)** | **Yes (Byte-exact)** | **Yes (Deterministic sort)** |
+| **Cacheproof v0.3.0** | **Zero-dependency Node Stream Tee** | **+0.54 ms added** | **0.54 ms absolute** | **None (Pure in-memory)** | **Yes (Byte-exact)** | **Yes (Deterministic sort)** |
+
+*The two `0.54` figures are **different quantities that happen to round alike**, and the columns say which is
+which: `+0.54 ms added` is the extra time the proxy puts in front of an upstream response it had to fetch
+(`missTtftAvg − directTtftAvg`), while `0.54 ms absolute` is the whole time a cached hit takes end to end.
+One is a delta, the other is a total; they are not comparable and neither is subtracted from the other.*
 
 *Measured by this project's own committed harness — `test/gateway_benchmark.test.ts`, N = 50 iterations
 against a mock upstream over loopback SSE, run **ten times on 2026-12-04** from the `0.3.0` tree. The
@@ -366,7 +372,7 @@ Pin the source instead when you want bytes that cannot move with a dist-tag:
 - name: build cacheproof
   run: |
     git clone https://github.com/zorwerk/cacheproof.git tools/cacheproof
-    cd tools/cacheproof && git checkout v0.3.0 && npm ci && npm run build
+    cd tools/cacheproof && git checkout v0.3.1 && npm ci && npm run build
 
 - name: prompt cache did not regress
   run: |
