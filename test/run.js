@@ -824,13 +824,14 @@ section("rate provenance is a rule the data can fail");
   // 0.1x / 0.05x / 0.025x read rates), so its multiplier fields are printed.
   // OpenAI publishes dollar columns only (input, output, cached input, 30m write,
   // 12h write), so every multiplier there is arithmetic. DeepSeek prints dollar
-  // rates and states it charges no write fee — which prints the 1.0x write rate —
-  // while its read multiplier is arithmetic.
+  // rates (input, cache-read, output) and says nothing about how a write is billed, so
+  // its write column is an ASSUMPTION the note must declare — which is why it is absent
+  // from this list and named in inferred_fields instead. Its read multiplier is arithmetic.
   const PRINTED = {
     anthropic: ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok", "output_per_mtok",
       "cache_write_1h_per_mtok", "cache_write_1h_multiplier"],
     openai: ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok", "cache_write_12h_per_mtok", "output_per_mtok"],
-    deepseek: ["input_per_mtok", "cache_write_per_mtok", "cache_read_per_mtok", "output_per_mtok",
+    deepseek: ["input_per_mtok", "cache_read_per_mtok", "output_per_mtok",
       "offpeak_input_per_mtok", "offpeak_cache_read_per_mtok", "offpeak_output_per_mtok"],
   };
   const PRICE_FIELD = /_per_mtok$|_multiplier$/;
@@ -1066,6 +1067,7 @@ section("rate fields that nothing reads");
     offpeak_input_per_mtok: "DeepSeek off-peak is recorded; the table prices at peak on purpose so no estimate is optimistic",
     offpeak_cache_read_per_mtok: "same",
     offpeak_output_per_mtok: "same",
+    inferred_fields: "read by the suite, not by the CLI: it exists so the provenance check can name a figure the vendor page does not print, instead of a reader taking a computed value for a quoted one",
   };
 
   const undeclared = unread.filter((f) => !DECLARED_UNREAD[f]);

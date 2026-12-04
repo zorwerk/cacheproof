@@ -282,7 +282,8 @@ not set it in a pipeline you rely on; it is the single way to run the suite with
 missing.
 
 ```bash
-# Run unit and integration tests
+# Run unit and integration tests — prints its own totals: "cacheproof N checks — N passed, 0 failed"
+# (no count is written here on purpose: a number in prose ages, the command's own output does not)
 npm test
 
 # Run the latency benchmark harness (N = 50)
