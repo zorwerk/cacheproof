@@ -2,9 +2,11 @@
 
 All notable changes to `cacheproof` will be documented in this file.
 
-## Unreleased
+## 0.3.3 — 2026-12-04
+<!-- ships: 6ce6e46 -->
 
 ### Changed
+- **The install instructions name `0.3.3`** — the install sentence, the two registry-verification commands, the sha256sum line and the CI checkout pin — and the headline transcript is regenerated from a real run of the same command (exit 1, as the page states), not relabelled. <!-- by: 6ce6e46 -->
 - **The provenance header says "field is not printed"**, which is what the suite enforces — DeepSeek's `$0.30` write column is a field the page does not print even though the value also appears as the cache-miss rate. <!-- by: 697b078 -->
 - **`src/price.ts` no longer claims no vendor prints a cache-write rate.** OpenAI does publish 30m and 12h write columns; no write leg is priced because its cache is implicit and the pricer reads a write rate only on the explicit branch. <!-- by: 697b078 -->
 - **The gateway banner reads the version instead of inventing one** — a `0.3.2` install introduced itself as `v0.2.0`. Five hand-written literals became one constant in `src/version.ts`, guarded by two checks. <!-- by: 8c79a94 -->
