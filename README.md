@@ -182,7 +182,7 @@ third-party measurement of these numbers exists, and the QA seal does not extend
 
 | Gateway / Proxy | Runtime Architecture | Proxy Miss Overhead — **added** to a miss | Local Cache Hit TTFT — **whole**, absolute | External Dependencies | AST Prefix Normalization | Tool Ordering Invariance |
 |---|---|---|---|---|---|---|
-| **Cacheproof v0.3.0** | **Zero-dependency Node Stream Tee** | **+0.54 ms added** | **0.54 ms absolute** | **None (Pure in-memory)** | **Yes (Byte-exact)** | **Yes (Deterministic sort)** |
+| **Cacheproof v0.3.0** <br><sub>the tree these ten runs were taken on — `0.3.1` carries the same code path</sub> | **Zero-dependency Node Stream Tee** | **+0.54 ms added** | **0.54 ms absolute** | **None (Pure in-memory)** | **Yes (Byte-exact)** | **Yes (Deterministic sort)** |
 
 *The two `0.54` figures are **different quantities that happen to round alike**, and the columns say which is
 which: `+0.54 ms added` is the extra time the proxy puts in front of an upstream response it had to fetch

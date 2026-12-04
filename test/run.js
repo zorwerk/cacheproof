@@ -1111,6 +1111,16 @@ section("a performance claim about a third party needs a source");
   const row = (readme.match(/^\| \*\*Cacheproof v[0-9.]+\*\*.*$/m) || [""])[0];
   check("the latency row distinguishes an added figure from an absolute one",
     /added/i.test(row) && /absolute/i.test(row), row.slice(0, 140));
+  // The row names a version as well, and it is the tree the numbers were taken
+  // on. That is provenance, not a claim about what you install — but it was a bare
+  // "v0.3.0" in a 0.3.1 tarball until the published-README gate caught it. If the
+  // label differs from package.json it must say what it is.
+  const rowVersion = (row.match(/Cacheproof v([0-9.]+)/) || [])[1];
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
+  check("the latency row's version label is either current or explicitly scoped",
+    rowVersion === pkgVersion || /the tree these .* runs were taken on/i.test(row),
+    `row says v${rowVersion}, package.json says ${pkgVersion}, and the label is unexplained`);
+
   check("and the page explains that the two 0.54 figures are different quantities",
     /different quantities/i.test(readme) && /delta/i.test(readme) && /total/i.test(readme),
     "no delta/total explanation");
