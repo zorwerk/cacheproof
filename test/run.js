@@ -898,6 +898,22 @@ section("rate provenance is a rule the data can fail");
       }
     }
   }
+  // The permanent claim gate. Words that assert what a vendor charges must carry the
+  // page that says it, on the same line. It exists because "the vendor charges no write
+  // fee" shipped inside a published package for a page that says no such thing.
+  const CLAIM = /charges no|does not charge|free|waives/i;
+  const claimHits = [];
+  for (const file of ["README.md", "rates/rates.json"]) {
+    const text = fs.readFileSync(path.join(ROOT, file), "utf8");
+    text.split("\n").forEach((line, i) => {
+      if (CLAIM.test(line) && !/https?:\/\//.test(line)) {
+        claimHits.push(`${file}:${i + 1}| ${line.trim().slice(0, 90)}`);
+      }
+    });
+  }
+  check("a claim about what a vendor charges carries the page that says it",
+    claimHits.length === 0, claimHits.slice(0, 4).join(" | "));
+
   check("a row claiming a retirement cites the page that prints retirements",
     statusClaims.length === 0, statusClaims.slice(0, 4).join(" | "));
 

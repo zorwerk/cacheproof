@@ -146,7 +146,7 @@ export function deepEqual(a: Json | undefined, b: Json | undefined): boolean {
   return false;
 }
 
-/** Boutique-free token estimate. Declared, never hidden: the tool ships no tokeniser. */
+/** Token estimate with no external tokeniser. Declared, never hidden: the tool ships none. */
 export function estimateTokens(bytes: number): number {
   return Math.max(1, Math.round(bytes / 4));
 }
