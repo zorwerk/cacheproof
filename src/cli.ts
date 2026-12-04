@@ -46,7 +46,8 @@ import {
 import { UsageError, inspectUsageFile, renderUsageHuman } from "./usage";
 import { createGatewayServer } from "./gateway/proxy";
 
-export const VERSION = "0.3.2";
+import { VERSION } from "./version";
+export { VERSION };
 
 interface Parsed {
   command: string;
@@ -416,7 +417,7 @@ function main(argv: string[]): number {
 
     server.listen(port, "127.0.0.1", () => {
       process.stdout.write(
-        `[cacheproof-gateway] v0.2.0 listening on http://127.0.0.1:${port} -> ${upstreamUrl} (${targetProvider})\n`
+        `[cacheproof-gateway] v${VERSION} listening on http://127.0.0.1:${port} -> ${upstreamUrl} (${targetProvider})\n`
       );
     });
 

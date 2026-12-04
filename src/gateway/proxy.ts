@@ -10,6 +10,7 @@
 
 import * as http from "node:http";
 import * as https from "node:https";
+import { VERSION } from "../version";
 import { resolveUpstreamUrl } from "./target-url";
 import { URL } from "node:url";
 import { MemoryLruCache, CacheEntry } from "./lru";
@@ -41,7 +42,7 @@ export function createGatewayServer(options: GatewayOptions): http.Server {
         JSON.stringify({
           status: "healthy",
           cache_size: cache.size,
-          version: "0.2.0",
+          version: VERSION,
         })
       );
       return;
@@ -79,7 +80,7 @@ export function createGatewayServer(options: GatewayOptions): http.Server {
           const overheadMs = overheadNum.toFixed(2);
           const responseHeaders: Record<string, string> = {
             ...cached.headers,
-            "x-cacheproof-version": "0.2.0",
+            "x-cacheproof-version": VERSION,
             "x-cacheproof-status": "HIT",
             "x-cacheproof-provider": derivation.provider,
             "x-cacheproof-model": derivation.model,
@@ -129,7 +130,7 @@ export function createGatewayServer(options: GatewayOptions): http.Server {
             isStream || contentTypeHeader.toLowerCase().includes("text/event-stream");
           const responseHeaders: Record<string, string | string[] | undefined> = {
             ...upstreamRes.headers,
-            "x-cacheproof-version": "0.2.0",
+            "x-cacheproof-version": VERSION,
             "x-cacheproof-status": derivation.isDeterministic ? "MISS" : "BYPASS",
             "x-cacheproof-provider": derivation.provider,
             "x-cacheproof-model": derivation.model,

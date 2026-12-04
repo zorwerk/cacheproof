@@ -6,6 +6,7 @@ export * from "./lru";
 export * from "./canonicalize";
 export * from "./proxy";
 
+import { VERSION } from "../version";
 import { createGatewayServer } from "./proxy";
 
 export function startGatewayCli(argv: string[]): void {
@@ -36,7 +37,7 @@ export function startGatewayCli(argv: string[]): void {
 
   server.listen(port, "127.0.0.1", () => {
     console.log(
-      `[cacheproof-gateway] v0.2.0 listening on http://127.0.0.1:${port} -> ${upstream} (${provider})`
+      `[cacheproof-gateway] v${VERSION} listening on http://127.0.0.1:${port} -> ${upstream} (${provider})`
     );
   });
 }

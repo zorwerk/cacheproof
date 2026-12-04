@@ -1276,8 +1276,9 @@ section("the README names the version that is actually on npm");
   const cli = fs.readFileSync(path.join(ROOT, "src", "cli.ts"), "utf8");
   const version = pkg.version;
 
-  const cliVersion = (cli.match(/export const VERSION = "([^"]+)"/) || [])[1];
-  check("src/cli.ts announces the package version", cliVersion === version, `${cliVersion} vs ${version}`);
+  const cliVersion = (fs.readFileSync(path.join(ROOT, "src", "version.ts"), "utf8")
+    .match(/export const VERSION = "([^"]+)"/) || [])[1];
+  check("the CLI announces the package version", cliVersion === version, `${cliVersion} vs ${version}`);
 
   // Every claim-bearing line, with the reason each one is a claim.
   const claims = [
@@ -1356,6 +1357,31 @@ section("README examples against the PUBLISHED tarball");
   check("the marker names the date of that verification", Boolean(meta.date), JSON.stringify(meta));
   // The prose and the marker are two statements of one fact, and nothing compared them:
   // the README claimed verification of 0.3.2 on a date before 0.3.2 existed.
+  // One place writes the version down, and nothing else may. The banner introduced a
+  // 0.3.2 install as "v0.2.0" for two releases because five files each had their own copy.
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
+  const versionSrc = fs.readFileSync(path.join(ROOT, "src/version.ts"), "utf8");
+  const declared = (versionSrc.match(/export const VERSION = "([^"]+)"/) || [])[1];
+  check("the shipped version is written in exactly one place and matches package.json",
+    declared === pkgVersion, `src/version.ts says ${declared}, package.json says ${pkgVersion}`);
+
+  const strays = [];
+  for (const file of fs.readdirSync(path.join(ROOT, "src"), { recursive: true })) {
+    const f = String(file);
+    if (!/\.ts$/.test(f) || f.endsWith("version.ts")) continue;
+    const text = fs.readFileSync(path.join(ROOT, "src", f), "utf8");
+    text.split("\n").forEach((line, i) => {
+      const t = line.trim();
+      // a comment describing history ("v0.1.0 shipped this key") is not a version claim
+      if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
+      if (/["'`]v?\d+\.\d+\.\d+["'`]|v\d+\.\d+\.\d+/.test(line)) {
+        strays.push(`src/${f}:${i + 1}| ${t.slice(0, 80)}`);
+      }
+    });
+  }
+  check("no other file under src/ carries its own version literal",
+    strays.length === 0, strays.slice(0, 4).join(" | "));
+
   check("the prose names the release and date the marker records",
     readme.includes(`cacheproof@${meta.verified}`) && readme.includes(`**${meta.date}**`),
     `marker says ${meta.verified} on ${meta.date}; prose names neither together`);
