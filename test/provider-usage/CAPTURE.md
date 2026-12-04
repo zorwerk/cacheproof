@@ -1,8 +1,28 @@
 # Real provider `usage` payloads — provenance
 
-Three responses captured from a live provider on **2026-12-03** (UTC), stored verbatim. They are the
-fixtures the cost-truth instrument is judged against, and the reason they are here is that **a figure
-nobody else can re-derive is not a measurement.**
+Three responses captured from a live provider on **2026-12-03** (19:08 IST), stored verbatim. They are
+the fixtures the cost-truth instrument is judged against, and the reason they are here is that **a
+figure nobody else can re-derive is not a measurement.**
+
+## Provenance, per capture
+
+| File | provider | model id (the response's own `model`) | call time (from `created`) | `created` |
+|---|---|---|---|---|
+| `cap-1.json` | opencode | `deepseek-v4.1-flash` | 2026-12-03 19:08:49 IST (Thu) | 1796305129 |
+| `cap-2.json` | opencode | `deepseek-v4.1-flash` | 2026-12-03 19:08:53 IST (Thu) | 1796305133 |
+| `cap-3.json` | opencode | `deepseek-v4.1-flash` | 2026-12-03 19:08:56 IST (Thu) | 1796305136 |
+
+The times are not recalled: each is the epoch in that file converted with
+`TZ=Asia/Kolkata date -d @<created>`, so anyone holding the file can reproduce the column.
+
+**Rate table this fixture is priced against:** `rates/rates.json` at blob
+`a3d32a8b4099c4a4b105f080453df1fc2d59603b`, last changed by `1def665` on 2026-12-03, `as_of`
+`2026-12-03`. The payload's model id resolves to the row `deepseek/deepseek-flash` through that row's
+**declared** `aliases` — exact string match, no fuzzy fallback.
+
+The payloads also carry the provider's **own** cost fields (`usage.opencode.list_cost`,
+`usage.opencode.allowance`) alongside the token counts. Those are the provider's figures, not this
+tool's: pricing prints them separately and shows the delta rather than folding them into our total.
 
 ## How they were produced
 
