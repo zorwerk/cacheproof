@@ -1,5 +1,7 @@
 /**
- * Cacheproof v0.2 Gateway Benchmark & Verification Test
+ * Cacheproof gateway benchmark & verification harness
+ * (no version label here on purpose: the numbers belong to the release tree you run it on,
+ * and a banner printing a retired version is how a 0.2.0 run got read as current)
  * 
  * Verifies:
  * 1. Mock upstream server simulating OpenAI/Anthropic SSE streams
@@ -233,7 +235,7 @@ export async function runBenchmark(iterations = 50): Promise<BenchmarkMetrics> {
 if (require.main === module) {
   runBenchmark(50)
     .then((metrics) => {
-      console.log("=== CACHEPROOF v0.2 GATEWAY BENCHMARK RESULTS ===");
+      console.log("=== CACHEPROOF GATEWAY BENCHMARK RESULTS ===");
       console.log(`Direct Baseline TTFT: ${metrics.directTtftMs.toFixed(3)} ms`);
       console.log(`Cache Miss Avg TTFT:  ${metrics.missTtftAvgMs.toFixed(3)} ms`);
       console.log(`Proxy Overhead:       ${metrics.missOverheadMs.toFixed(3)} ms (Target: <1.0 ms)`);

@@ -170,9 +170,9 @@ network-attached Redis instance, or an external vector database — and most tre
 string, so a timestamp or tool definition shifting by one byte produces a cache miss. **This repository
 measures no competing gateway, so no millisecond figure or speed-up ratio is asserted for one here.**
 
-`cacheproof v0.2` runs as a high-throughput, zero-dependency streaming reverse proxy. It canonicalizes the prompt AST on the fly and serves deterministic cache hits from an in-memory O(1) LRU cache with **sub-millisecond latency**.
+`cacheproof v0.3.0` runs as a high-throughput, zero-dependency streaming reverse proxy. It canonicalizes the prompt AST on the fly and serves deterministic cache hits from an in-memory O(1) LRU cache with **sub-millisecond latency**.
 
-### Empirical Gateway Latency Matrix (N = 50 iterations)
+### Empirical Gateway Latency Matrix (N = 50 iterations per run)
 
 The release this document describes was audited by independent QA under
 `ZORWERK-QA-CACHEPROOF-V02-20261125-PASS`. **That certification covers release integrity — the anchor
@@ -181,10 +181,14 @@ third-party measurement of these numbers exists, and the QA seal does not extend
 
 | Gateway / Proxy | Runtime Architecture | Proxy Miss Overhead (TTFT Added) | Local Cache Hit TTFT | External Dependencies | AST Prefix Normalization | Tool Ordering Invariance |
 |---|---|---|---|---|---|---|
-| **Cacheproof v0.2** | **Zero-dependency Node Stream Tee** | **+0.673 ms** | **0.544 ms** | **None (Pure in-memory)** | **Yes (Byte-exact)** | **Yes (Deterministic sort)** |
+| **Cacheproof v0.3.0** | **Zero-dependency Node Stream Tee** | **+0.54 ms** | **0.54 ms** | **None (Pure in-memory)** | **Yes (Byte-exact)** | **Yes (Deterministic sort)** |
 
-*Measured by this project's own committed harness — `test/gateway_benchmark.test.ts`, N iterations against a
-mock upstream over loopback SSE. Re-run it for today's numbers; these are from the 2026-11-25 release run.*
+*Measured by this project's own committed harness — `test/gateway_benchmark.test.ts`, N = 50 iterations
+against a mock upstream over loopback SSE, run **ten times on 2026-12-04** from the `0.3.0` tree. The
+added TTFT ranged `+0.511`–`+0.594 ms` and the cache-hit TTFT `0.516`–`0.602 ms` across those ten runs;
+the figures in the row are rounded from that set. The overhead is **derived, not read from a header** —
+the harness computes `missTtftAvg − directTtftAvg` and prints both inputs, so a reader can re-derive it.
+Re-run the harness for your own numbers; nothing here is a third-party measurement.*
 
 **Three competitor rows have been removed from this table.** Nothing in this repository measured them —
 `grep -riE "cloudflare|portkey|litellm" test/` matches no harness — and no citation stood beside their
@@ -194,11 +198,11 @@ restated. A figure nobody can re-derive does not sit in a table beside one that 
 ```
 Gateway Latency Overhead Comparison (Added TTFT on Cache Miss)
 ─────────────────────────────────────────────────────────────────────────────
-Cacheproof v0.2  ▏ 0.67 ms (Sub-millisecond)
+Cacheproof v0.3.0  ▏ 0.54 ms (Sub-millisecond)
 ─────────────────────────────────────────────────────────────────────────────
-Only our own figure appears here. The three competitor bars that stood in this
-chart — 12.40, 28.50 and 42.10 ms — were removed with their table rows: nothing in
-this repository measured them.
+Only our own figure appears here. The competitor bars that stood in this chart
+were removed with their table rows: nothing in this repository measured them,
+so there is no figure here to restate.
 ```
 
 ---
@@ -217,7 +221,7 @@ as the competitor rows, and the ratio is not restated.
    Cache reads do not make network hops to Redis or a vector database. Cache lookups execute in $O(1)$ memory time via a compact JavaScript Map and doubly-linked node list (`<0.05ms` lookup overhead).
 
 3. **Deterministic AST Canonicalization:**  
-   Unlike naive gateways that hash raw JSON text, Cacheproof parses and sorts JSON keys recursively and sorts function tools alphabetically. Two requests with shuffled keys produce the exact same SHA-256 fingerprint (`x-cacheproof-key`), turning would-be misses into instantaneous `0.544ms` cache hits:
+   Unlike naive gateways that hash raw JSON text, Cacheproof parses and sorts JSON keys recursively and sorts function tools alphabetically. Two requests with shuffled keys produce the exact same SHA-256 fingerprint (`x-cacheproof-key`), turning would-be misses into instantaneous `0.54ms` cache hits:
 
 ```bash
 # Request A: {"messages": [...], "model": "gpt-4o", "temperature": 0}
@@ -237,7 +241,7 @@ Every request through the gateway exposes transparent microsecond-level telemetr
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
-x-cacheproof-version: 0.2.0
+x-cacheproof-version: 0.3.0
 x-cacheproof-status: HIT
 x-cacheproof-provider: openai
 x-cacheproof-model: gpt-6.1-sol
@@ -272,11 +276,15 @@ not set it in a pipeline you rely on; it is the single way to run the suite with
 missing.
 
 ```bash
-# Run unit and integration tests (184 checks)
+# Run unit and integration tests
 npm test
 
-# Run microsecond latency benchmark harness (N=50)
-npx ts-node test/gateway_benchmark.test.ts
+# Run the latency benchmark harness (N = 50)
+# It is TypeScript with extensionless imports and there is no ts-node in the
+# dependency tree, so compile it with the repo's own typescript and run the emitted JS.
+npx tsc test/gateway_benchmark.test.ts --outDir .bench \
+  --module commonjs --target ES2022 --moduleResolution node --esModuleInterop
+node .bench/test/gateway_benchmark.test.js
 ```
 
 ### The JSON contract, and one number that used to lie
@@ -290,9 +298,12 @@ region**. What that region *is* depends on the provider, so the report names the
 | `cached_blocks` | an explicit breakpoint was declared (Anthropic): the cached blocks A and B hold in common |
 | `shared_prefix` | no breakpoint (OpenAI, DeepSeek): the shared byte prefix, since there are no blocks |
 
-`requests.shared_bytes` carries the **same value** and is a deprecated alias kept for one release:
-v0.1.0 shipped that key with both meanings above and no way to tell which one you were reading. Read
-`cached_region_bytes` plus `region_basis`; `shared_bytes` will be removed in v0.2.
+`requests.shared_bytes` carries the **same value** and is a deprecated alias: v0.1.0 shipped that key with
+both meanings above and no way to tell which one you were reading. Read `cached_region_bytes` plus
+`region_basis`. This document used to say the alias would be removed in v0.2 — **it was not removed.** It
+is still emitted by `0.3.0`, the reason being that removal was announced and then never done; a suite
+check pins it equal to `cached_region_bytes` so the two cannot drift while it stays. Deprecated, present,
+and not scheduled for a release that has already shipped.
 
 ### Baselines: fail on the miss you just introduced, not on the ones you inherited
 

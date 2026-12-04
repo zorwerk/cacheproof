@@ -1119,6 +1119,47 @@ section("a performance claim about a third party needs a source");
     probe("| **LiteLLM Proxy** | Python | +42.100 ms | https://example.com/bench |") === 0, "rejected a sourced row");
 }
 
+section("a retraction must hold inside code blocks, not just in prose");
+
+{
+  // a7e5fa6 said in prose that the competitor figures were "not restated" and then
+  // printed all three inside a fenced chart eleven lines below. A guard that reads
+  // prose and skips fences checks the sentence, not the page — so this one scans
+  // every line of the file, fences included, and fails on the digits themselves,
+  // never on the phrase that surrounds them.
+  const fs = require("fs");
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const RETRACTED = ["12.40", "28.50", "42.10"];
+  const lines = readme.split(/\r?\n/).map((line, i) => ({ line, n: i + 1 }));
+
+  const printed = lines.filter(({ line }) => RETRACTED.some((figure) => line.includes(figure)));
+  check("no retracted competitor figure is printed anywhere, fenced blocks included",
+    printed.length === 0,
+    printed.slice(0, 4).map(({ n, line }) => `${n}: ${line.trim().slice(0, 90)}`).join(" | "));
+
+  // Positive control: the rule must fire on the shape that shipped.
+  const digitProbe = (text) => text.split(/\r?\n/)
+    .filter((line) => RETRACTED.some((figure) => line.includes(figure))).length;
+  check("the figure rule catches the fenced chart that shipped",
+    digitProbe("```\nchart — 12.40, 28.50 and 42.10 ms — were removed\n```") === 1, "did not catch it");
+
+  // Same hole, next shape: a version string in a fence is not decoration.
+  const stale = lines.filter(({ line }) => /0\.2\.0/.test(line) && !/deprecat/i.test(line));
+  check("every 0.2.0 in the README sits on a line that calls it deprecated, fences included",
+    stale.length === 0,
+    stale.slice(0, 4).map(({ n, line }) => `${n}: ${line.trim().slice(0, 90)}`).join(" | "));
+
+  // A `v0.2` label is allowed only where the sentence says it did not happen: the
+  // shared_bytes note has to name the promise it is breaking, and forbidding the
+  // token outright would forbid the disclosure.
+  const legacyLabel = lines.filter(
+    ({ line }) => /\bv0\.2(?!\.)/.test(line) && !/(not removed|never|deprecat)/i.test(line),
+  );
+  check("no row or chart labels a figure v0.2, outside a sentence saying it was never removed",
+    legacyLabel.length === 0,
+    legacyLabel.slice(0, 4).map(({ n, line }) => `${n}: ${line.trim().slice(0, 90)}`).join(" | "));
+}
+
 section("a note cannot name a field the row does not carry");
 
 {
