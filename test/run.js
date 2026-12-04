@@ -885,6 +885,22 @@ section("rate provenance is a rule the data can fail");
       }
     }
   }
+  // A row that tells a caller a model is retired or deprecated is making a claim only
+  // one page prints. Saying it without pointing there is a claim with no citation —
+  // which is how claude-opus-4-5 shipped with no note at all while the vendor had
+  // already printed Deprecated and a retirement date.
+  const statusClaims = [];
+  for (const [vendor, provider] of Object.entries(table.providers)) {
+    for (const [model, row] of Object.entries(provider.models)) {
+      const n = String(row.note || "");
+      if (/\b(RETIRED|DEPRECATED)\b/.test(n) && !/model-deprecations/.test(n)) {
+        statusClaims.push(`${vendor}|${model}|note claims a retirement without citing model-deprecations`);
+      }
+    }
+  }
+  check("a row claiming a retirement cites the page that prints retirements",
+    statusClaims.length === 0, statusClaims.slice(0, 4).join(" | "));
+
   check("every rate row's provenance obeys the header, named by vendor|model|field",
     bad.length === 0, bad.slice(0, 6).join(" | "));
 
