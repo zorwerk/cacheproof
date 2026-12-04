@@ -46,7 +46,7 @@ import {
 import { UsageError, inspectUsageFile, renderUsageHuman } from "./usage";
 import { createGatewayServer } from "./gateway/proxy";
 
-export const VERSION = "0.3.1";
+export const VERSION = "0.3.2";
 
 interface Parsed {
   command: string;

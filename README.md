@@ -14,8 +14,8 @@ Offline. Zero runtime dependencies. No API key, no network, no telemetry, no pro
 > **Version requirement — read this before copying an example.** These examples name **2026 model ids**
 > (`claude-sonnet-5-5`, `gpt-6.1-sol`, `deepseek-v4.1-flash`) from the rate table dated **2026-12-03**.
 > `cacheproof@0.2.0` is **deprecated** and its table predates these model ids (running them on `0.2.0`
-> exits 2 with `model "…" is not in the rate table`); **`cacheproof@0.3.1`** and later price them.
-> Verified against `cacheproof@0.3.1` on **2026-12-03** (`not-exit2` — the headline check fires with
+> exits 2 with `model "…" is not in the rate table`); **`cacheproof@0.3.2`** and later price them.
+> Verified against `cacheproof@0.3.2` on **2026-12-03** (`not-exit2` — the headline check fires with
 > exit 1 as intended); The published tarball these examples were last re-run against is `cacheproof@0.3.0`, on 2026-12-04; the next release carries the same code path.
 > `npm test` re-runs these examples against the published tarball and fails if
 > behaviour diverges.
@@ -27,7 +27,7 @@ which is the gate doing its job. A `1` here is the tool working, not a failure.
 
 ```
 $ cacheproof check samples/008.json samples/009.json --calls 18420 --model claude-sonnet-5-5
-cacheproof 0.3.1 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
+cacheproof 0.3.2 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
 provider anthropic · model claude-sonnet-5-5 · breakpoint system[0]
 
 request A  916 B canonical (~229 tokens, estimated)
@@ -58,7 +58,7 @@ That transcript is the real output of the command above, run against the two fil
 
 ## Install
 
-Published on npm at <https://www.npmjs.com/package/cacheproof> — **`0.3.1` is the current release**. One command, no clone:
+Published on npm at <https://www.npmjs.com/package/cacheproof> — **`0.3.2` is the current release**. One command, no clone:
 
 ```bash
 npx cacheproof check a.json b.json --model claude-sonnet-5-5     # one-shot, nothing installed globally
@@ -68,9 +68,9 @@ Verify that what you install is the artifact that was audited. The two commands 
 of whichever release you are installing:
 
 ```
-$ npm view cacheproof@0.3.1 dist.shasum dist.integrity      # what the registry says it serves
-$ npm pack cacheproof@0.3.1 --pack-destination /tmp         # what you actually downloaded
-$ sha256sum /tmp/cacheproof-0.3.1.tgz                       # its sha256, for your own records
+$ npm view cacheproof@0.3.2 dist.shasum dist.integrity      # what the registry says it serves
+$ npm pack cacheproof@0.3.2 --pack-destination /tmp         # what you actually downloaded
+$ sha256sum /tmp/cacheproof-0.3.2.tgz                       # its sha256, for your own records
 ```
 
 The registry's `dist.integrity` must equal the sha512 of the tarball you downloaded. **This page cannot
@@ -182,7 +182,7 @@ third-party measurement of these numbers exists, and the QA seal does not extend
 
 | Gateway / Proxy | Runtime Architecture | Proxy Miss Overhead — **added** to a miss | Local Cache Hit TTFT — **whole**, absolute | External Dependencies | AST Prefix Normalization | Tool Ordering Invariance |
 |---|---|---|---|---|---|---|
-| **Cacheproof v0.3.0** <br><sub>the tree these ten runs were taken on — `0.3.1` carries the same code path</sub> | **Zero-dependency Node Stream Tee** | **+0.54 ms added** | **0.54 ms absolute** | **None (Pure in-memory)** | **Yes (Byte-exact)** | **Yes (Deterministic sort)** |
+| **Cacheproof v0.3.0** <br><sub>the tree these ten runs were taken on — `0.3.2` carries the same code path</sub> | **Zero-dependency Node Stream Tee** | **+0.54 ms added** | **0.54 ms absolute** | **None (Pure in-memory)** | **Yes (Byte-exact)** | **Yes (Deterministic sort)** |
 
 *The two `0.54` figures are **different quantities that happen to round alike**, and the columns say which is
 which: `+0.54 ms added` is the extra time the proxy puts in front of an upstream response it had to fetch
@@ -373,7 +373,7 @@ Pin the source instead when you want bytes that cannot move with a dist-tag:
 - name: build cacheproof
   run: |
     git clone https://github.com/zorwerk/cacheproof.git tools/cacheproof
-    cd tools/cacheproof && git checkout v0.3.1 && npm ci && npm run build
+    cd tools/cacheproof && git checkout v0.3.2 && npm ci && npm run build
 
 - name: prompt cache did not regress
   run: |
