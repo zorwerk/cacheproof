@@ -683,6 +683,63 @@ check(
       appendJson.json.classification.changed_after_cached_region === false,
     `exit ${appendHuman.code} · ${appendHuman.stdout.split("\n").find((line) => line.startsWith("verdict:"))}`,
   );
+
+  // Edit the final message AND continue the conversation: the same in-place edit
+  // with one appended turn after it. A classifier that requires EVERY change to be
+  // inside the final message reads the append as disqualifying and collapses the
+  // whole pair back to CLEAN, under a shared figure that says most of the prompt
+  // matched — the card's symptom on a reachable shape (a question is retyped and
+  // the chat moves on). The guard is `some`, not `every`.
+  const continued = {
+    model: "gpt-4o",
+    messages: [
+      { role: "user", content: "Draft the depot plan." },
+      { role: "assistant", content: "Draft ready: review at 09:00." },
+      { role: "user", content: "Move the review to 10:00." },
+      { role: "assistant", content: "Moved to 10:00." },
+      { role: "user", content: "Book the return leg before 18:00, and list the tram lines I need." },
+    ],
+  };
+  const [mixedA, mixedB] = writePair(
+    "final_edit_then_append",
+    continued,
+    {
+      ...continued,
+      messages: [
+        ...continued.messages.slice(0, 4),
+        { role: "user", content: "Book the return leg before 17:00, and list the bus lines I need." },
+        { role: "assistant", content: "Noted." },
+      ],
+    },
+  );
+  const mixedHuman = run(["check", mixedA, mixedB, "--provider", "openai"]);
+  const mixedVerdict = mixedHuman.stdout.split("\n").find((line) => line.startsWith("verdict:")) || "";
+  const mixedOffset = /first divergence: byte (\d+)/.exec(mixedHuman.stdout);
+  check(
+    "edited final message + one appended turn: exit 0 — still not a cache miss",
+    mixedHuman.code === 0,
+    `exit ${mixedHuman.code} · ${mixedVerdict}`,
+  );
+  check(
+    "edited final message + one appended turn: the verdict is CHANGED AFTER CACHED REGION, not CLEAN",
+    /verdict: CHANGED AFTER CACHED REGION/.test(mixedHuman.stdout) && !/verdict: CLEAN/.test(mixedHuman.stdout),
+    mixedVerdict,
+  );
+  check(
+    "edited final message + one appended turn: the verdict names the divergence byte printed above it",
+    mixedOffset !== null && mixedVerdict.includes(`byte ${mixedOffset[1]}`),
+    `offset line ${mixedOffset && mixedOffset[1]} · verdict ${mixedVerdict}`,
+  );
+  const mixedJson = runJson(["check", mixedA, mixedB, "--provider", "openai"]);
+  check(
+    "edited final message + one appended turn: JSON carries clean true + changed_after_cached_region true",
+    mixedJson.json !== null &&
+      mixedJson.json.clean === true &&
+      mixedJson.json.classification.changed_after_cached_region === true &&
+      mixedJson.json.classification.in_cached_region === false &&
+      mixedJson.json.classification.rule === null,
+    JSON.stringify(mixedJson.json && { clean: mixedJson.json.clean, classification: mixedJson.json.classification }),
+  );
 }
 
 // D5: one number, two objects — the report must name which object it counted.
