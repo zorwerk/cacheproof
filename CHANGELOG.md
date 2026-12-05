@@ -2,6 +2,12 @@
 
 All notable changes to `cacheproof` will be documented in this file.
 
+## 0.3.5 — 2026-12-05
+<!-- ships: 43a16a1 -->
+
+### Fixed
+- **A change inside the final message plus an appended turn is now named instead of reported `CLEAN`** — `changedAfterCachedRegionOffset` fired only when *every* changed path sat inside the final message, so an in-place edit of that message followed by one appended turn printed `CLEAN` under a shared figure smaller than the prompt; it now fires when *any* changed path is inside the final message, and a change in the cached prefix still classifies BROKEN, so append-only growth stays `CLEAN`. <!-- by: 6b0ef45 -->
+
 ## 0.3.4 — 2026-12-05
 <!-- ships: ec507fd -->
 
