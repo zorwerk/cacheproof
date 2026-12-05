@@ -18,9 +18,13 @@ The times are not recalled: each is the epoch in that file converted with
 **Rate table this fixture is priced against:** `rates/rates.json` at blob
 `d41690e5f6005332708be24206f0453d86ddadde` — the blob this branch actually reads — introduced by
 `697b078` on 2026-12-04, `as_of` `2026-12-03`. The captures were taken against the earlier blob
-`a3d32a8b4099c4a4b105f080453df1fc2d59603b` (`1def665`); the `deepseek-flash` row is **byte-identical**
-between the two blobs (diffed line for line; only unrelated rows and prose changed), so no figure in
-these captures moves when priced against either blob. The payload's model id resolves to the row
+`a3d32a8b4099c4a4b105f080453df1fc2d59603b` (`1def665`). The two `deepseek-flash` rows are **not**
+byte-identical: the row JSON differs — its trailing `note` prose was rewritten and `d41690e` adds
+`inferred_fields: ["cache_write_per_mtok"]`. What **is** byte-identical is the 14-line rate block,
+from the `"deepseek-flash": {` key through `"provenance": "verified",` — sha256
+`900fa6fd64cf0c621cd150894d8b3247c9ed6c5769ffc7e0fa7c851e07b7eebb` in both blobs — and the numeric
+rate fields are identical, so no figure in these captures moves when priced against either blob. The
+payload's model id resolves to the row
 `deepseek/deepseek-flash` through that row's **declared** `aliases` — exact string match, no fuzzy
 fallback.
 
