@@ -3,13 +3,16 @@
 All notable changes to `cacheproof` will be documented in this file.
 
 ## 0.3.4 — 2026-12-05
-<!-- ships: eb8f506 -->
+<!-- ships: ec507fd -->
 
 ### Changed
 - **Both provider cost figures are printed on one line** — `list_cost`, labelled `reported (list price)`, and the payload's `allowance`, labelled `reported (undefined by provider)` — with their ratio and `billing_source`, and neither named the winner. `measured` is scoped to "read from the payload". <!-- by: 8d6e217 -->
 - **The rounding that causes the delta is named in the output:** "provider rounds at 8 dp". <!-- by: 8d6e217 -->
 - **The rates blob the recorded payloads are priced against is pinned** — `test/provider-usage/CAPTURE.md` names `d41690e5f6…adde`, the sha1 of `rates/rates.json` in this tree; the suite compares that blob, not any hash that appears in the doc. <!-- by: 6eead85 -->
 - **`CAPTURE.md` records what the captured pages show** — the 14-line rate block is identical across the captured blobs, not the whole `deepseek-flash` row. <!-- by: 09b2a3a -->
+
+### Fixed
+- **The hash covers the prompt region, and a provider-reported miss is a MISS, not a hit** — `ingest.promptRegion()` scopes the hash to `model`, `tools`, `system` and `messages`, so response-side siblings (`usage`, `id`, `created`) and `max_tokens` are no longer counted as prompt bytes and the canonical bytes, the divergence offset, the structural diff and both price totals run over the same region; when the prompt region is byte-identical and the provider's own `usage.cache_read_input_tokens` fell, the verdict is `provider-reported-miss`, printed as PROVIDER-REPORTED MISS with exit 1, and an unchanged cache read does not fire. <!-- by: f163b32 -->
 
 ## 0.3.3 — 2026-12-04
 <!-- ships: 6ce6e46 -->
