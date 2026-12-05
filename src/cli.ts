@@ -43,7 +43,13 @@ import {
   renderHuman,
   renderJson,
 } from "./report";
-import { UsageError, inspectUsageFile, renderUsageHuman } from "./usage";
+import {
+  UsageError,
+  inspectUsageFile,
+  priceUsageFiles,
+  renderPricedUsageHuman,
+  renderUsageHuman,
+} from "./usage";
 import { createGatewayServer } from "./gateway/proxy";
 
 import { VERSION } from "./version";
@@ -71,7 +77,7 @@ const VALUE_FLAGS = new Set([
 
 // Boolean flags consume nothing. Listed separately so `--json=true` stays accepted while an
 // unknown key can never be mistaken for one of these.
-const BOOLEAN_FLAGS = new Set(["--help", "--version", "--json", "--fail-on-new-miss"]);
+const BOOLEAN_FLAGS = new Set(["--help", "--version", "--json", "--fail-on-new-miss", "--price"]);
 
 // Fail closed: an option key outside the two sets above is an unknown option, never a silently
 // ignored token. A one-character typo is how a documented flag becomes a no-op — `--rate
@@ -345,25 +351,28 @@ Usage
   cacheproof check <a.json> <b.json> [options]   compare two captured requests and gate
   cacheproof check <run.jsonl> [options]         compare consecutive requests in a run
   cacheproof diff  <a.json> <b.json> [options]   offset + structural changes, no gate
-  cacheproof price --tokens-prefix N --tokens-total M [options]
-  cacheproof usage <response.json> [more.json ...] [--json]
+  cacheproof price --tokens-prefix N --tokens-total M --provider P --model M [options]
+  cacheproof usage <response.json> [more.json ...] [--price --provider P] [--model M] [--rates F] [--json]
   cacheproof rules                               list all ${RULE_IDS.length} rule ids
 
 Options
-  --provider anthropic|openai|deepseek   default anthropic
-  --model <name>                         default: the provider's default in rates.json
+  --provider anthropic|openai|deepseek   default anthropic (required for usage --price)
+  --model <name>                         default: the provider's default in rates.json (refused on usage --price)
   --rates <file>                         replace the rate table (data, not code)
   --max-miss-multiple <n>                default 1.0; exit 1 when the miss multiple exceeds it
   --calls <n>                            also show the extrapolated PREFILL cost
                                          (output tokens are never priced)
+  --price                                price provider usage rows using rates.json (requires --provider)
   --json                                 machine-readable output
   --write-baseline <file>                record this run's findings as the known set
   --baseline <file>                      compare this run against a recorded baseline
   --fail-on-new-miss                     with --baseline: exit 1 only for a finding the
                                          baseline has never seen, never for a known one
 
-An unknown option is refused (exit 2) and named on stderr, never ignored: a misspelled key must not
-silently change the output, the price or the gate.
+On price, the miss/hit multiple is withheld unless both --provider and --model are given
+(the provider default is a convention, not a measurement). An unknown option is refused (exit 2)
+and named on stderr, never ignored: a misspelled key must not silently change the output, the
+price or the gate.
 
 Exit codes
   0 clean   1 broken cached prefix over the gate   2 cannot decide (bad input / incomparable)
@@ -431,6 +440,14 @@ function main(argv: string[]): number {
     return 2;
   }
   const json = parsed.flags.has("--json");
+  // A flag accepted and then ignored is a documented flag that does nothing: --price prices a
+  // provider usage payload, so on any other command it is an error, not a no-op.
+  if (parsed.flags.has("--price") && parsed.command !== "usage") {
+    process.stderr.write(
+      `cacheproof: --price is only valid on usage, not ${parsed.command ?? "(no command)"}\n`,
+    );
+    return 2;
+  }
   const modelFlag = parsed.flags.get("--model");
   const ratesFlag = parsed.flags.get("--rates");
   const gateFlag = parsed.flags.get("--max-miss-multiple");
@@ -477,6 +494,26 @@ function main(argv: string[]): number {
         resolved.rate,
         resolved.provider.cache_mode,
       );
+      const bothNamed = typeof providerFlag === "string" && typeof modelFlag === "string";
+      const reproduceParts = [
+        "cacheproof",
+        "price",
+        "--provider",
+        provider,
+        "--model",
+        options.model ?? resolved.model,
+        "--tokens-prefix",
+        String(price.prefixTokens),
+        "--tokens-total",
+        String(price.totalTokens),
+      ];
+      if (options.ratesFile) reproduceParts.push("--rates", options.ratesFile);
+      if (calls > 1) reproduceParts.push("--calls", String(calls));
+      const invocation = reproduceParts.join(" ");
+      const withheldReason = bothNamed
+        ? null
+        : `withheld — name --provider and --model; the default (${provider}/${resolved.model}) is a different claim`;
+
       if (json) {
         process.stdout.write(`${JSON.stringify(
             {
@@ -487,6 +524,9 @@ function main(argv: string[]): number {
               model_requested: options.model ?? null,
               model_version: resolved.rate.model_version ?? null,
               ...price,
+              multiple: bothNamed ? price.multiple : null,
+              ...(withheldReason ? { multiple_withheld: withheldReason } : {}),
+              invocation,
               calls,
               // Same scoped block `check` emits, from the same builder: this
               // document is a calculation rather than a comparison, but a figure
@@ -505,11 +545,13 @@ function main(argv: string[]): number {
               : "") +
             `\n\n` +
             `prefix ${price.prefixTokens} tok · tail ${price.tailTokens} tok · total ${price.totalTokens} tok\n` +
-            `miss ${price.missCost.toFixed(8)} USD · hit ${price.hitCost.toFixed(8)} USD · ${price.multiple.toFixed(4)}x\n` +
+            `miss ${price.missCost.toFixed(8)} USD · hit ${price.hitCost.toFixed(8)} USD` +
+            (bothNamed ? ` · ${price.multiple.toFixed(4)}x\n` : `\nmultiple  ${withheldReason}\n`) +
             // --calls is documented on this command, so it must actually print
             // something: a flag that is advertised and then silent is the same
             // defect as a gate that fails to gate.
-            (calls > 1 ? `${prefillLine(calls, price.hitCost, price.missCost)}\n${OMIT_LINE}\n` : ""),
+            (calls > 1 ? `${prefillLine(calls, price.hitCost, price.missCost)}\n${OMIT_LINE}\n` : "") +
+            `reproduce  ${invocation}\n`,
         );
       }
       return 0;
@@ -519,6 +561,47 @@ function main(argv: string[]): number {
       if (parsed.positionals.length === 0) {
         process.stderr.write("cacheproof: usage needs at least one response JSON file\n");
         return 2;
+      }
+      if (parsed.flags.has("--price")) {
+        if (typeof providerFlag !== "string") {
+          process.stderr.write(
+            "cacheproof: usage --price needs --provider (the rate table is keyed by provider; it cannot be inferred from a usage shape)\n",
+          );
+          return 2;
+        }
+        const table = loadRates(options.ratesFile);
+        const priced = priceUsageFiles(parsed.positionals, {
+          provider,
+          model: options.model,
+          ratesFile: options.ratesFile,
+          table,
+        });
+        const mismatches = priced.filter((p) => p.report.reconciliation.status === "mismatch");
+        if (json) {
+          const toJsonItem = (p: (typeof priced)[number]) => ({
+            ...p.report,
+            pricing: p.pricing,
+          });
+          const doc =
+            priced.length === 1
+              ? { tool: "cacheproof", version: VERSION, ...toJsonItem(priced[0]!) }
+              : { tool: "cacheproof", version: VERSION, files: priced.map(toJsonItem) };
+          process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`);
+        } else {
+          const header = `cacheproof ${VERSION} — provider usage, priced`;
+          const showAttribution = priced.length >= 2;
+          const body = priced.map((p) => renderPricedUsageHuman(p, showAttribution)).join("\n\n");
+          process.stdout.write(`${header}\n\n${body}\n`);
+        }
+        if (mismatches.length > 0) {
+          for (const m of mismatches) {
+            process.stderr.write(
+              `cacheproof: MISMATCH in ${m.report.file}: ${m.report.reconciliation.detail}\n`,
+            );
+          }
+          return 1;
+        }
+        return 0;
       }
       // Validate all files before printing anything so a bad second file never leaves partial stdout.
       const reports = parsed.positionals.map((file) => inspectUsageFile(file));
