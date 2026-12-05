@@ -2245,7 +2245,10 @@ section("provider usage pricing");
     );
   }
 
-  // 7c. The provenance doc must pin the rates blob the tree actually uses, not an older one.
+  // 7c. The provenance doc must PIN the rates blob the tree actually uses, not merely mention it.
+  // The doc legitimately carries several blob hashes (the pin, plus the older blob the captures were
+  // taken against), so asserting "the hash appears somewhere" cannot tell a real pin from a leaked
+  // hash. Read the pin itself: the FIRST full blob hash after the pin label, within that paragraph.
   const captureDoc = fs.readFileSync(path.join(UFIX, "CAPTURE.md"), "utf8");
   const rateBytes = fs.readFileSync(path.join(ROOT, "rates", "rates.json"));
   const rateBlobSha = require("crypto")
@@ -2253,10 +2256,19 @@ section("provider usage pricing");
     .update(`blob ${rateBytes.length}\0`)
     .update(rateBytes)
     .digest("hex");
+  const pinLabel = "**Rate table this fixture is priced against:**";
+  const labelAt = captureDoc.indexOf(pinLabel);
+  let pinParagraph = "";
+  if (labelAt !== -1) {
+    const paraStart = labelAt + pinLabel.length;
+    const paraEnd = captureDoc.indexOf("\n\n", paraStart);
+    pinParagraph = captureDoc.slice(paraStart, paraEnd === -1 ? captureDoc.length : paraEnd);
+  }
+  const pinnedBlob = (pinParagraph.match(/\b[0-9a-f]{40}\b/) ?? [null])[0];
   check(
     "CAPTURE.md pins the rates.json blob this tree actually uses",
-    captureDoc.includes(rateBlobSha),
-    `expected blob ${rateBlobSha} in CAPTURE.md`,
+    pinnedBlob === rateBlobSha,
+    `expected the first blob hash after "${pinLabel}" to be ${rateBlobSha}, found ${pinnedBlob ?? "no blob hash"}`,
   );
 
   // 8. Unknown model refuses cleanly: exit 2, names model + known ids, stdout empty.
