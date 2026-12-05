@@ -290,6 +290,12 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
   // verdict instead of CLEAN sitting under a shared figure smaller than the
   // prompt (F2). Appends stay CLEAN: a growing chat is the healthy shape and
   // must not warn (F4/F5), so only non-addition changes qualify.
+  //
+  // `some`, not `every`: editing the final message and then continuing the
+  // conversation (one appended turn) is the same in-place edit with new content
+  // after it — the append does not undo what the reader needs to see. The
+  // `!classification.inCachedRegion` guard above already keeps a change in the
+  // cached region BROKEN, so a mixed pair cannot swallow real prefix rot.
   const lastMessagePath =
     Array.isArray(a.prompt.messages) && a.prompt.messages.length > 0
       ? `messages[${a.prompt.messages.length - 1}]`
@@ -304,7 +310,7 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
     !classification.inCachedRegion &&
     offset !== null &&
     changes.length > 0 &&
-    changes.every(inFinalMessage)
+    changes.some(inFinalMessage)
       ? offset
       : null;
 
