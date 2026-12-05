@@ -578,6 +578,81 @@ check(
     JSON.stringify(editJson.json && { clean: editJson.json.clean, classification: editJson.json.classification }),
   );
 
+  // The non-degenerate shape the card reports: a real chat, where the edited
+  // message is the LAST of several. With a single message the final message is
+  // also messages[0], so `messages.length - 1` is never exercised in its real
+  // form and an off-by-one (or a `length === 1` guard) stays green. This block
+  // is what makes the index arithmetic load-bearing.
+  const chat = {
+    model: "gpt-4o",
+    messages: [
+      { role: "user", content: "Name the capitals of Peru and Chile." },
+      { role: "assistant", content: "Lima and Santiago." },
+      { role: "user", content: "Which sits further south?" },
+      { role: "assistant", content: "Santiago is about 2,200 km further south than Lima." },
+    ],
+  };
+  const tailOnly = (messages) => ({ ...chat, messages });
+  const [chatA, chatB] = writePair(
+    "final_edit_multi",
+    chat,
+    tailOnly([
+      ...chat.messages.slice(0, 3),
+      { role: "assistant", content: "Santiago is about 2,050 km further south than Lima." },
+    ]),
+  );
+  const chatHuman = run(["check", chatA, chatB, "--provider", "openai"]);
+  const chatVerdict = chatHuman.stdout.split("\n").find((line) => line.startsWith("verdict:")) || "";
+  const chatOffset = /first divergence: byte (\d+)/.exec(chatHuman.stdout);
+  check(
+    "final message of a 4-message chat: exit 0 — it is not a cache miss",
+    chatHuman.code === 0,
+    `exit ${chatHuman.code} · ${chatVerdict}`,
+  );
+  check(
+    "final message of a 4-message chat: the verdict is CHANGED AFTER CACHED REGION, not CLEAN",
+    /verdict: CHANGED AFTER CACHED REGION/.test(chatHuman.stdout) && !/verdict: CLEAN/.test(chatHuman.stdout),
+    chatVerdict,
+  );
+  check(
+    "final message of a 4-message chat: the verdict names the divergence byte printed above it",
+    chatOffset !== null && chatVerdict.includes(`byte ${chatOffset[1]}`),
+    `offset line ${chatOffset && chatOffset[1]} · verdict ${chatVerdict}`,
+  );
+  const chatJson = runJson(["check", chatA, chatB, "--provider", "openai"]);
+  check(
+    "final message of a 4-message chat: JSON carries clean true + changed_after_cached_region true",
+    chatJson.json !== null &&
+      chatJson.json.clean === true &&
+      chatJson.json.classification.changed_after_cached_region === true &&
+      chatJson.json.classification.in_cached_region === false &&
+      chatJson.json.classification.rule === null,
+    JSON.stringify(chatJson.json && { clean: chatJson.json.clean, classification: chatJson.json.classification }),
+  );
+
+  // Same 4-message shape, but the edit lands in message 1, above the final turn:
+  // that IS cached-region rot. A classifier that names any post-prefix change as
+  // "not a miss" would swallow it, so this control must stay red.
+  const [rotA, rotB] = writePair(
+    "mid_edit_multi",
+    chat,
+    tailOnly([
+      chat.messages[0],
+      { role: "assistant", content: "Lima, Santiago and Bogotá." },
+      ...chat.messages.slice(2),
+    ]),
+  );
+  const rotHuman = run(["check", rotA, rotB, "--provider", "openai"]);
+  const rotJson = runJson(["check", rotA, rotB, "--provider", "openai"]);
+  check(
+    "cached-region rot in a 4-message chat stays a miss: exit 1, no CHANGED AFTER CACHED REGION",
+    rotHuman.code === 1 &&
+      !/verdict: CHANGED AFTER CACHED REGION/.test(rotHuman.stdout) &&
+      rotJson.json !== null &&
+      rotJson.json.classification.changed_after_cached_region === false,
+    `exit ${rotHuman.code} · ${rotHuman.stdout.split("\n").find((line) => line.startsWith("verdict:"))}`,
+  );
+
   const appended = {
     model: "gpt-4o",
     messages: [
