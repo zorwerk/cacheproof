@@ -523,6 +523,93 @@ check(
     modelResult.json.classification.in_cached_region === true,
   `exit ${modelResult.code} · ${JSON.stringify(modelResult.json && modelResult.json.classification)}`,
 );
+// F2: a change wholly inside the FINAL message. The cache is intact (every shared byte
+// above the divergence still hits) and the request changed — so the verdict must say
+// both, instead of CLEAN under a shared figure smaller than the prompt. The exit code
+// stays 0: a tail change is not a cache miss, and making it 1 would turn every edited
+// question into a red build. Append-only stays CLEAN (F4/F5) — a growing chat is the
+// healthy shape, so this must not graduate into a warning on every call.
+{
+  const writePair = (tag, a, b) => {
+    const fileA = path.join(tmp, `${tag}_a.json`);
+    const fileB = path.join(tmp, `${tag}_b.json`);
+    fs.writeFileSync(fileA, JSON.stringify(a), "utf8");
+    fs.writeFileSync(fileB, JSON.stringify(b), "utf8");
+    return [fileA, fileB];
+  };
+  const finalA = "alpha question";
+  const finalB = "beta question";
+  const [editA, editB] = writePair(
+    "final_edit",
+    { model: "gpt-4o", messages: [{ role: "user", content: finalA }] },
+    { model: "gpt-4o", messages: [{ role: "user", content: finalB }] },
+  );
+  const editHuman = run(["check", editA, editB, "--provider", "openai"]);
+  check(
+    "change inside the final message: exit 0 — it is not a cache miss",
+    editHuman.code === 0,
+    `exit ${editHuman.code} · ${editHuman.stderr.trim()}`,
+  );
+  check(
+    "change inside the final message: the verdict is named CHANGED AFTER CACHED REGION",
+    /verdict: CHANGED AFTER CACHED REGION/.test(editHuman.stdout),
+    editHuman.stdout.split("\n").find((line) => line.startsWith("verdict:")),
+  );
+  check(
+    "change inside the final message: the verdict does not say CLEAN",
+    !/verdict: CLEAN/.test(editHuman.stdout),
+    editHuman.stdout.split("\n").find((line) => line.startsWith("verdict:")),
+  );
+  const printedOffset = /first divergence: byte (\d+)/.exec(editHuman.stdout);
+  const verdictLine = editHuman.stdout.split("\n").find((line) => line.startsWith("verdict:")) || "";
+  check(
+    "change inside the final message: the verdict names the divergence byte printed above it",
+    printedOffset !== null && verdictLine.includes(`byte ${printedOffset[1]}`),
+    `offset line ${printedOffset && printedOffset[1]} · verdict ${verdictLine}`,
+  );
+  const editJson = runJson(["check", editA, editB, "--provider", "openai"]);
+  check(
+    "change inside the final message: JSON carries clean true + changed_after_cached_region true",
+    editJson.json !== null &&
+      editJson.json.clean === true &&
+      editJson.json.classification.changed_after_cached_region === true &&
+      editJson.json.classification.in_cached_region === false &&
+      editJson.json.classification.rule === null,
+    JSON.stringify(editJson.json && { clean: editJson.json.clean, classification: editJson.json.classification }),
+  );
+
+  const appended = {
+    model: "gpt-4o",
+    messages: [
+      { role: "user", content: "first turn" },
+      { role: "assistant", content: "ok" },
+      { role: "user", content: finalA },
+    ],
+  };
+  const [appendA, appendB] = writePair(
+    "final_append",
+    appended,
+    {
+      ...appended,
+      messages: [
+        ...appended.messages,
+        { role: "assistant", content: "reply" },
+        { role: "user", content: "a new question" },
+      ],
+    },
+  );
+  const appendHuman = run(["check", appendA, appendB, "--provider", "openai"]);
+  const appendJson = runJson(["check", appendA, appendB, "--provider", "openai"]);
+  check(
+    "append-only growth stays CLEAN — the fix must not warn on a healthy chat",
+    appendHuman.code === 0 &&
+      /verdict: CLEAN — the cached prefix is intact/.test(appendHuman.stdout) &&
+      appendJson.json !== null &&
+      appendJson.json.classification.changed_after_cached_region === false,
+    `exit ${appendHuman.code} · ${appendHuman.stdout.split("\n").find((line) => line.startsWith("verdict:"))}`,
+  );
+}
+
 // D5: one number, two objects — the report must name which object it counted.
 const explicitRun = runJson(["check", path.join(hostile, "a.json"), path.join(hostile, "b.json")]);
 check(

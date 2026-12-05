@@ -67,6 +67,15 @@ export interface ReportContext {
   contextB: string;
   classification: Classification;
   changes: Change[];
+  /**
+   * First divergence byte when the prompt changed wholly inside the final message
+   * under an implicit prefix. The request changed AFTER the cached region, which is
+   * not a cache miss: the provider still reads every shared byte from its cache.
+   * A CLEAN verdict here would say "nothing to see" beside a shared figure that is
+   * less than the prompt (F2), so the verdict is named instead. Null otherwise.
+   */
+  changedAfterCachedRegionOffset: number | null;
+
   price: Price;
   maxMissMultiple: number;
   calls: number;
@@ -116,7 +125,14 @@ export function renderHuman(ctx: ReportContext): string {
   lines.push("");
 
   if (ctx.clean) {
-    lines.push("verdict: CLEAN — the cached prefix is intact");
+    if (ctx.changedAfterCachedRegionOffset !== null) {
+      lines.push(
+        `verdict: CHANGED AFTER CACHED REGION — the cached prefix is intact; ` +
+          `the request differs at byte ${ctx.changedAfterCachedRegionOffset} inside the final message (not a cache miss)`,
+      );
+    } else {
+      lines.push("verdict: CLEAN — the cached prefix is intact");
+    }
   } else {
     const rule = ctx.classification.rule ?? "unknown";
     if (ctx.classification.rule === "provider-reported-miss") {
@@ -225,6 +241,7 @@ export function renderJson(ctx: ReportContext): string {
         rule: ctx.classification.rule,
         confidence: ctx.classification.confidence,
         in_cached_region: ctx.classification.inCachedRegion,
+        changed_after_cached_region: ctx.changedAfterCachedRegionOffset !== null,
         evidence: ctx.classification.evidence,
       },
       changes: ctx.changes.map((change) => ({

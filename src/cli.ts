@@ -284,6 +284,30 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
 
   const classification = classify(regionA, b, changes, { regionTruncated });
 
+  // A change wholly inside the final message under an implicit prefix is not a
+  // broken cache: every shared byte above it still hits. It is not "clean" in a
+  // reader's sense either — the request changed — so it gets its own named
+  // verdict instead of CLEAN sitting under a shared figure smaller than the
+  // prompt (F2). Appends stay CLEAN: a growing chat is the healthy shape and
+  // must not warn (F4/F5), so only non-addition changes qualify.
+  const lastMessagePath =
+    Array.isArray(a.prompt.messages) && a.prompt.messages.length > 0
+      ? `messages[${a.prompt.messages.length - 1}]`
+      : null;
+  const inFinalMessage = (change: Change): boolean =>
+    lastMessagePath !== null &&
+    (change.path === lastMessagePath ||
+      change.path.startsWith(`${lastMessagePath}.`) ||
+      change.path.startsWith(`${lastMessagePath}[`));
+  const changedAfterCachedRegionOffset =
+    cacheMode === "implicit" &&
+    !classification.inCachedRegion &&
+    offset !== null &&
+    changes.length > 0 &&
+    changes.every(inFinalMessage)
+      ? offset
+      : null;
+
   const prefixBytes = cacheMode === "implicit" ? sharedBytes : b.cachedBytes;
   const priceInput: PriceInput = {
     prefixTokens: estimateTokens(prefixBytes),
@@ -332,6 +356,7 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
     contextB: offset === null ? "" : contextAround(b.canonical.text, offset),
     classification,
     changes,
+    changedAfterCachedRegionOffset,
     price,
     maxMissMultiple: options.maxMissMultiple,
     calls: options.calls,
