@@ -7,7 +7,7 @@ turns a 0.1× cache read into a 1.25× cache write — with **no error, no warni
 The only trace is a counter that reads `0`.
 
 `cacheproof` is a linter for that failure. It takes two captured requests, finds the first byte that
-diverged, names the cause among six rules, and prices what the miss costs you per call and per month.
+diverged, names the cause among seven rules, and prices what the miss costs you per call and per month.
 
 Offline. Zero runtime dependencies. No API key, no network, no telemetry, no proxy.
 
@@ -30,12 +30,12 @@ $ cacheproof check samples/008.json samples/009.json --calls 18420 --model claud
 cacheproof 0.3.3 — Pricing: Dec 2026 — Anthropic / OpenAI / DeepSeek public rates
 provider anthropic · model claude-sonnet-5-5 · breakpoint system[0]
 
-request A  916 B canonical (~229 tokens, estimated)
-request B  916 B canonical (~229 tokens, estimated)
+request A  898 B canonical · prompt region model+tools+system+messages (~225 tokens, estimated)
+request B  898 B canonical · prompt region model+tools+system+messages (~225 tokens, estimated)
 cached prefix  A 725 B · B 725 B · shared 331 B (45.7%)
   region: explicit breakpoint — shared bytes are cached blocks held in common
 
-first divergence: byte 255 of the canonical serialisation
+first divergence: byte 237 of the canonical serialisation
   A …l"},"text":"SESSION clock: 2026-11-04T02:41:07Z\nHOUSE RULES (stable, never edit):\n1. A…
   B …l"},"text":"SESSION clock: 2026-11-04T02:41:38Z\nHOUSE RULES (stable, never edit):\n1. A…
 
@@ -44,9 +44,9 @@ verdict: BROKEN PREFIX — rule volatile-above-breakpoint (high)
   evidence: ISO-8601 timestamp differs inside the cached prefix at system[0].text
   paths: system[0].text
 
-cost per request as measured (prefix broken): $0.00057  (prefix ~181 tok of ~229 tok)
-  with a live prefix it would be $0.00011 — 5.02x less
-  prefill cost at 18420 calls: $10.55 vs $2.10 (burning $8.44)
+cost per request as measured (prefix broken): $0.00056  (prefix ~181 tok of ~225 tok)
+  with a live prefix it would be $0.00011 — 5.30x less
+  prefill cost at 18420 calls: $10.36 vs $1.95 (burning $8.41)
   output tokens are not included — a captured request carries no completion, so any output figure would rest on an assumption we did not measure
 
 note: token counts are estimated as canonical bytes / 4; cacheproof ships no tokeniser
@@ -106,6 +106,7 @@ Nothing is sent anywhere. The tool reads two local files and prints.
 | `retrieval-insert` | retrieved context or "project memory" injected above the breakpoint |
 | `instruction-prefix` | a per-call instruction concatenated **in front of** the stable block instead of after it |
 | `template-swap` | the model or the message template changed, so the cached region re-tokenises |
+| `provider-reported-miss` | the provider's own `usage` says the cache did not hit (`cache_read_input_tokens` fell) while the prompt bytes are identical |
 | `unclassified-cached-change` | the prefix broke and no rule matches — reported as a failure with the cause unknown, never as a pass |
 
 Every rule is proven twice in this repository: a hostile fixture that must fire, and a clean fixture
@@ -118,7 +119,7 @@ cacheproof check a.json b.json --model claude-sonnet-5-5              # gate: ex
 cacheproof check run.jsonl --model claude-sonnet-5-5                  # compare consecutive requests in one run
 cacheproof diff  a.json b.json                       # offset + changed paths, no gate
 cacheproof price --provider openai --model gpt-6.1-sol --tokens-prefix 640 --tokens-total 695
-cacheproof rules                                     # the six rule ids
+cacheproof rules                                     # the seven rule ids
 cacheproof gateway --port 8320 --upstream https://api.openai.com
 cacheproof gateway --port 8320 --upstream https://opencode.ai/zen/go/v1
 ```
@@ -411,8 +412,14 @@ class of bug survives in the first place.
   prefix are measured on the encoded bytes, so non-ASCII text in a prompt (emoji, CJK, accented
   identifiers) is reported at its true wire position. A UTF-8 BOM is stripped before parsing rather
   than being reported as corrupt JSON.
+- **Only the prompt region is hashed.** `model`, `tools`, `system` and `messages` are the bytes a
+  provider caches on. Response-side siblings that ride beside a request in a captured log (`usage`,
+  `id`, `created`) and generation parameters (`max_tokens`) are stripped before comparison, so they
+  cannot fabricate a divergence or a verdict that disagrees with it. When the line carries `usage`,
+  the provider's own `cache_read_input_tokens` is read as evidence: identical prompt bytes with a
+  falling cache read is reported as `provider-reported-miss`, never as `CLEAN`.
 - **The byte offset is canonical, not wire.** Keys are sorted and whitespace removed before
-  comparison, so `byte 255` is a position in that canonical stream, not necessarily the integer your
+  comparison, so `byte 237` is a position in that canonical stream, not necessarily the integer your
   provider would print. It is stable across runs and comparable between two requests — which is what
   a diagnosis needs.
 - **It does not measure token-level cache boundaries.** Providers cache in token and block units

@@ -1,10 +1,10 @@
 {
-  "canonical_bytes_a": 842,
-  "canonical_bytes_b": 842,
+  "canonical_bytes_a": 824,
+  "canonical_bytes_b": 824,
   "exit": 2,
   "offset": null,
   "rule": null,
-  "shared_bytes": 842,
+  "shared_bytes": 824,
   "unit": "utf-8 bytes",
   "why": "provider anthropic needs an explicit cache_control breakpoint; none declared"
 }

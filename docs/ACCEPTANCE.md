@@ -8,13 +8,13 @@ Run: `npm run build && npm test` → **134 checks, 0 failures**.
 
 | # | Obligation (dossier §7) | Enforced by | Result |
 |---|---|---|---|
-| 1 | Every rule proven twice — a hostile fixture that must fail and a clean fixture that must pass | 5 hostile + 5 clean fixture pairs, each asserting rule id **and** exit code | 20/20 |
-| 2 | The byte-offset locator validated against a hand-built pair with a known split point, not against its own output | `split-point__known` — expected offset produced by `test/fixtures/derive_offsets.py` (Python, its own canonicaliser), never by the TypeScript code under test | pass, offset 524 |
+| 1 | Every rule proven twice — a hostile fixture that must fail and a clean fixture that must pass | 5 hostile + 5 clean fixture pairs, each asserting rule id **and** exit code; `provider-reported-miss` is proven in both directions by `test/repro-033.js` (usage beside the request) | 20/20 + 19/19 |
+| 2 | The byte-offset locator validated against a hand-built pair with a known split point, not against its own output | `split-point__known` — expected offset produced by `test/fixtures/derive_offsets.py` (Python, its own canonicaliser), never by the TypeScript code under test | pass, offset 506 |
 | 3 | The price table's arithmetic unit-tested against §4.2 ($0.00261 / $0.00036 / 7.30×) | `price ::` group, tolerance 1e-5 on costs, 0.01 on the multiple; plus a second provider (DeepSeek, implicit mode) checked against independently computed values | pass |
 | 4 | `--max-miss-multiple` boundary tested at exactly 1.0 (equal cost must pass) | flat rate table where write = read = input ⇒ multiple is exactly 1.00×, gated at 1.0 ⇒ exit 0 | pass |
 | 5 | Exit 2 must never be conflated with exit 0 | `unusable__not-a-request`, `unusable__no-breakpoint`, missing file, unknown provider, single-payload file | 5/5 exit 2 |
-| 6 | Every offset and byte count is a **UTF-8 byte** figure, not a UTF-16 code-unit figure (audit D1) | `byte units` group: canonical bytes equal `Buffer.byteLength(text)`, strictly exceed `text.length`, and the pinned unicode fixture is pinned in bytes; `encoding-unicode__hostile` (926 B) is graded against a byte-derived offset | pass, 926 B / 232 tokens (913 code units), offset 564 |
-| 7 | `--json` is honoured by every subcommand that documents it (audit D2) | `diff --json` parsed, asserting `offset` is numeric and `changes` is a non-empty list; the same pair without `--json` still prints prose | pass, offset 524 |
+| 6 | Every offset and byte count is a **UTF-8 byte** figure, not a UTF-16 code-unit figure (audit D1) | `byte units` group: canonical bytes equal `Buffer.byteLength(text)`, strictly exceed `text.length`, and the pinned unicode fixture is pinned in bytes; `encoding-unicode__hostile` (908 B) is graded against a byte-derived offset | pass, 908 B / 227 tokens (894 code units), offset 546 |
+| 7 | `--json` is honoured by every subcommand that documents it (audit D2) | `diff --json` parsed, asserting `offset` is numeric and `changes` is a non-empty list; the same pair without `--json` still prints prose | pass, offset 237 |
 | 8 | A UTF-8 BOM is tolerated, and when the payload is still unreadable the message says so (audit D3) | `encoding-bom__clean` graded at exit 0; a BOM'd non-JSON file is exit 2 with `BOM` in the message | pass, 2/2 |
 | 9 | The span byte-accounting is guarded, not merely correct (audit D4) | `byte units`: every span boundary must decode as a complete UTF-8 sequence and the last span must end at the canonical **byte** length; `region`: implicit-prefix (OpenAI) CJK with the change after the prefix stays clean, with a model-swap control proving classification is still live | pass 4/4 (ASCII passes both ways by construction; CJK discriminates); mutation M5 (bytes→code units) fails 4 |
 
@@ -52,12 +52,20 @@ Run: `npm run build && npm test` → **134 checks, 0 failures**.
 | `r4-instruction-prefix__clean` | exit 0, no rule |
 | `r5-template-swap__hostile` | exit 1, `template-swap` |
 | `r5-template-swap__clean` | exit 0, no rule |
-| `split-point__known` | exit 1, `unclassified-cached-change`, offset pinned at 524 |
+| `split-point__known` | exit 1, `unclassified-cached-change`, offset pinned at 506 |
 | `unusable__not-a-request` | exit 2 |
 | `unusable__no-breakpoint` | exit 2 |
-| `encoding-unicode__hostile` | exit 1, `unclassified-cached-change`, offset pinned at 564, canonical bytes 926 (926 B vs 913 UTF-16 code units — the gap is what audit D1 missed) |
-| `encoding-unicode__clean` | exit 0, no rule, canonical bytes 920 |
-| `encoding-bom__clean` | exit 0, no rule — the BOM is stripped before parsing, canonical bytes 879 |
+| `encoding-unicode__hostile` | exit 1, `unclassified-cached-change`, offset pinned at 546, canonical prompt bytes 908 (908 B vs 894 UTF-16 code units — the gap is what audit D1 missed) |
+| `encoding-unicode__clean` | exit 0, no rule, canonical prompt bytes 902 |
+| `encoding-bom__clean` | exit 0, no rule — the BOM is stripped before parsing, canonical prompt bytes 861 |
+
+`provider-reported-miss` has no fixture directory because the fixture count is pinned at 16. It is
+pinned by `test/repro-033.js`, which needs the shape every real log has — a request line with `usage`
+beside it — in both directions: `cache_read_input_tokens` 181 → 0 with identical prompt bytes must be
+a MISS with a non-zero exit, and identical prompt bytes with differing response-side `id`/`created`
+must be CLEAN. The same file takes a `CACHEPROOF_CLI` path, so it is run against the packed `0.3.3`
+tarball and against this tree; the checks that encode the fix fail on the former and pass on the
+latter.
 
 Fixtures were authored and committed **before** the detector (commit `72fd930`), and their offsets
 were derived by a second implementation at authoring time. The three `encoding-*` fixtures were added

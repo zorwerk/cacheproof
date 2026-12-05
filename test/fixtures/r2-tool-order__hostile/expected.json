@@ -1,12 +1,12 @@
 {
-  "canonical_bytes_a": 879,
-  "canonical_bytes_b": 879,
+  "canonical_bytes_a": 861,
+  "canonical_bytes_b": 861,
   "exit": 1,
   "expected_byte_a": 101,
   "expected_byte_b": 117,
-  "offset": 562,
+  "offset": 544,
   "rule": "tool-order",
-  "shared_bytes": 562,
+  "shared_bytes": 544,
   "unit": "utf-8 bytes",
   "why": "identical tool definitions, reversed array order"
 }

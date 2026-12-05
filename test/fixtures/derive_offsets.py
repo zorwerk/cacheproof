@@ -8,6 +8,12 @@ Two implementations must agree before an offset means anything:
 They are written from the same one-line spec — "sorted keys, no insignificant
 whitespace, positions counted in UTF-8 bytes" — not from each other.
 
+Scope (0.3.3 defect): only the PROMPT REGION is hashed — `model`, `tools`,
+`system`, `messages`. Response-side siblings (`usage`, `id`, `created`) and
+generation parameters (`max_tokens`) ride beside the request in real logs and are
+not prompt bytes; the TypeScript side strips them in `promptRegion()` and this
+implementation must strip the same keys or the two would stop agreeing.
+
 Audit history: the first version of this file computed offsets in Python string
 indices while the tool computed them in JavaScript string indices. Both are UTF-16
 code units for anything outside ASCII, so the two "independent" implementations
@@ -25,9 +31,17 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+PROMPT_KEYS = ("model", "tools", "system", "messages")
+
+
+def prompt_region(obj):
+    if not isinstance(obj, dict):
+        return obj
+    return {key: obj[key] for key in PROMPT_KEYS if key in obj}
+
 
 def canonical_bytes(obj):
-    text = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    text = json.dumps(prompt_region(obj), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return text.encode("utf-8")
 
 

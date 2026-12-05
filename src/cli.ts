@@ -174,7 +174,7 @@ function sharedCachedBlocks(a: Ingested, b: Ingested): number {
  * change on the next call. Everything above it is prefix they meant to keep.
  */
 function newestTurnStart(a: Ingested): number | null {
-  const record = a.raw as { [key: string]: Json };
+  const record = a.prompt;
   if (!Array.isArray(record.messages) || record.messages.length === 0) return null;
   const lastPath = `messages[${record.messages.length - 1}]`;
   let start: number | null = null;
@@ -220,7 +220,9 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
   const b = ingest(payloadB, options.provider, fileB);
 
   const offset = firstDivergence(a.canonical.bytes, b.canonical.bytes);
-  const changes = diffJson(a.raw, b.raw);
+  // Structural diff over the SAME region as the bytes: response-side siblings
+  // (`usage`, `id`, `created`) are not prompt changes and must not appear here.
+  const changes = diffJson(a.prompt, b.prompt);
 
   // For an implicit-prefix provider there is no breakpoint to violate: the cached
   // region *is* the shared byte prefix, so it is derived from spans, not from paths.
@@ -284,13 +286,23 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
   const price = computePrice(priceInput, resolved.rate, cacheMode);
 
   const broken = classification.inCachedRegion;
-  const overGate = broken && price.multiple > options.maxMissMultiple;
+  // A provider-reported miss cannot be priced from bytes (the pricer reads no
+  // usage yet), so --max-miss-multiple cannot excuse it: the provider's own
+  // number is the evidence, and the run fails on it.
+  const providerReportedMiss = classification.rule === "provider-reported-miss";
+  const overGate = broken && (providerReportedMiss || price.multiple > options.maxMissMultiple);
   const exitCode = overGate ? 1 : 0;
 
   if (broken && !overGate) {
     notes.push(
       `the cached prefix broke but the miss multiple (${price.multiple.toFixed(2)}x) is within ` +
         `--max-miss-multiple ${options.maxMissMultiple.toFixed(2)}: allowed by the gate, still worth fixing`,
+    );
+  }
+  if (providerReportedMiss) {
+    notes.push(
+      "the provider reported this miss, so the run fails regardless of --max-miss-multiple; " +
+        "the cost of a provider-reported miss is not priced from usage yet",
     );
   }
   if (cacheMode === "explicit" && price.prefixTokens === 0) {

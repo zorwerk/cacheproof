@@ -1,12 +1,12 @@
 {
-  "canonical_bytes_a": 879,
-  "canonical_bytes_b": 879,
+  "canonical_bytes_a": 861,
+  "canonical_bytes_b": 861,
   "exit": 0,
   "expected_byte_a": 50,
   "expected_byte_b": 51,
-  "offset": 82,
+  "offset": 64,
   "rule": null,
-  "shared_bytes": 82,
+  "shared_bytes": 64,
   "unit": "utf-8 bytes",
   "why": "tools untouched; only the trailing question changed"
 }

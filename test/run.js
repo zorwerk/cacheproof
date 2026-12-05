@@ -139,6 +139,23 @@ for (const name of cases) {
   );
 }
 
+// --------------------------------------- provider-reported miss (0.3.3 defect)
+section("provider-reported miss (0.3.3 defect)");
+// The shape every real log has and no shipped fixture carried: `usage` beside the
+// request. test/repro-033.js is CLI-path-parameterised so the same file proves the
+// bug on the packed 0.3.3 tarball and the fix here.
+{
+  const { spawnSync } = require("child_process");
+  const repro = spawnSync(process.execPath, [path.join(ROOT, "test", "repro-033.js")], {
+    encoding: "utf8",
+    env: { ...process.env, CACHEPROOF_CLI: CLI },
+  });
+  check("repro-033 (usage beside the request) exits 0", repro.status === 0,
+    `exit ${repro.status} ${String(repro.stderr || "").slice(0, 200)}`);
+  check("repro-033 reports 0 failed checks", /0 failed/.test(String(repro.stdout)),
+    String(repro.stdout || "").split("\n").slice(-4).join(" | "));
+}
+
 // ------------------------------------------------------------- price arithmetic
 section("price");
 // The published example from the demand dossier §4.2: a 640-token stable prefix
@@ -242,11 +259,16 @@ check(
   `end ${asciiCanonical.spans[asciiCanonical.spans.length - 1].end} · bytes ${asciiCanonical.bytes.length}`,
 );
 const unicodeExpected = JSON.parse(fs.readFileSync(path.join(unicodeDir, "expected.json"), "utf8"));
+// The pin is the PROMPT REGION's byte length: response-side and generation
+// siblings are not hashed (0.3.3 defect). Strip with the same exported helper the
+// CLI uses, then assert bytes != code units, which is what D1 was about.
+const { promptRegion } = require("../dist/ingest");
+const unicodePromptCanonical = stableStringify(promptRegion(unicodePayload));
 check(
   "the unicode fixture is pinned in bytes, not code units",
-  unicodeExpected.canonical_bytes_a === unicodeCanonical.bytes.length &&
-    unicodeExpected.canonical_bytes_a !== unicodeCanonical.text.length,
-  `pin ${unicodeExpected.canonical_bytes_a} · bytes ${unicodeCanonical.bytes.length} · utf16 ${unicodeCanonical.text.length}`,
+  unicodeExpected.canonical_bytes_a === unicodePromptCanonical.bytes.length &&
+    unicodeExpected.canonical_bytes_a !== unicodePromptCanonical.text.length,
+  `pin ${unicodeExpected.canonical_bytes_a} · bytes ${unicodePromptCanonical.bytes.length} · utf16 ${unicodePromptCanonical.text.length}`,
 );
 
 // -------------------------------------------------------------- gate boundary

@@ -1,12 +1,12 @@
 {
-  "canonical_bytes_a": 879,
-  "canonical_bytes_b": 911,
+  "canonical_bytes_a": 861,
+  "canonical_bytes_b": 893,
   "exit": 1,
   "expected_byte_a": 72,
   "expected_byte_b": 70,
-  "offset": 223,
+  "offset": 205,
   "rule": "instruction-prefix",
-  "shared_bytes": 223,
+  "shared_bytes": 205,
   "unit": "utf-8 bytes",
   "why": "a per-call instruction block is concatenated in FRONT of the stable rules"
 }
