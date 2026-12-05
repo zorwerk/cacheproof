@@ -160,13 +160,20 @@ total (off-peak) 0.000026982 USD
   = 89×0.15/1e6 + 2944×0.003/1e6 + 8×0.6/1e6
 peak total 0.000053964 USD (the table's headline rates)
   = 89×0.3/1e6 + 2944×0.006/1e6 + 8×1.2/1e6
-provider list_cost 0.00002698 (measured, usage.opencode.list_cost) — delta 2.0e-9
+costs      list_cost 0.00002698 reported (list price) · allowance 0.00001619 reported (undefined by provider) · allowance/list 0.600074 · billing_source go
+           measured: read from the payload, never what you spent · delta 2.0e-9 vs our listed-price total (provider rounds at 8 dp)
 basis  off-peak: created 1796305136 = Thu 2026-12-03 13:38:56 UTC, outside 01:00-04:00 / 06:00-10:00 UTC Mon-Fri
 row    deepseek/deepseek-flash — provenance verified — as_of 2026-12-03 — https://api-docs.deepseek.com/quick_start/pricing
 reproduce  cacheproof usage test/provider-usage/cap-3.json --price --provider deepseek --model deepseek-v4.1-flash
 ```
 
 *(The run also echoes the provider's raw `usage` object verbatim after the priced table, exactly as `usage` without `--price` does; that echo is elided from this transcript, not from the output.)*
+
+The payload carries **two** provider cost figures, ~40% apart on every capture, and the tool prints both
+on one line without choosing a winner: `list_cost` is labelled `reported (list price)` and `allowance`
+is labelled `reported (undefined by provider)`, because nothing in this repository (and nothing the
+provider publishes that we hold) says whether `allowance` is the amount actually deducted or a quota.
+The `measured` word is scoped to "read from the payload" — it is never a claim about what you spent.
 
 On `cacheproof price`, the miss/hit multiple is withheld unless both `--provider` and `--model` are named explicitly, because the provider default is a convention rather than a measurement.
 

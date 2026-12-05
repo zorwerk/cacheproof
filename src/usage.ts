@@ -573,7 +573,20 @@ export interface UsagePricingBlock {
   peak_total_usd?: number;
   peak_arithmetic?: string;
   provider_list_cost?: number;
+  /** The provider's second cost field from the same payload (`usage.opencode.allowance`).
+   *  Nothing in this repository, and nothing the provider publishes that we hold, defines it:
+   *  it could be the amount actually deducted or a quota. It is therefore displayed beside
+   *  `provider_list_cost` and never substituted for it, averaged with it, or chosen as "the cost". */
+  provider_allowance?: number;
+  /** `provider_allowance / provider_list_cost`, rounded to six decimal places, when both are
+   *  present and list_cost is non-zero. The two provider figures are ~40% apart on every capture. */
+  allowance_to_list_ratio?: number;
+  /** `usage.opencode.billing_source` verbatim, when the payload reports it (e.g. "go"). */
+  billing_source?: string;
   delta?: number;
+  /** The stated cause of a non-zero delta, printed beside it so a tolerance never becomes an
+   *  unexplained number. Currently: the provider rounds its own figure at 8 decimal places. */
+  delta_note?: string;
   reproduce: string;
   attribution: AttributionEntry[];
 }
@@ -648,6 +661,8 @@ function readPayloadMeta(file: string): {
   prompt_tokens: number | null;
   total_tokens: number | null;
   list_cost: number | null;
+  allowance: number | null;
+  billing_source: string | null;
 } {
   const raw = fs.readFileSync(path.resolve(file), "utf8");
   const doc = JSON.parse(raw.replace(/^\uFEFF/, "")) as Record<string, unknown>;
@@ -662,13 +677,34 @@ function readPayloadMeta(file: string): {
   const promptTokens = readNonNegInt(usage, "prompt_tokens", "usage.prompt_tokens", file);
   const totalTokens = readNonNegInt(usage, "total_tokens", "usage.total_tokens", file);
   let listCost: number | null = null;
-  if (isPlainObject(usage.opencode) && usage.opencode.list_cost !== undefined) {
-    const lc = usage.opencode.list_cost;
-    if (typeof lc === "number" && Number.isFinite(lc) && lc >= 0) {
-      listCost = lc;
+  let allowance: number | null = null;
+  let billingSource: string | null = null;
+  if (isPlainObject(usage.opencode)) {
+    if (usage.opencode.list_cost !== undefined) {
+      const lc = usage.opencode.list_cost;
+      if (typeof lc === "number" && Number.isFinite(lc) && lc >= 0) {
+        listCost = lc;
+      }
+    }
+    if (usage.opencode.allowance !== undefined) {
+      const al = usage.opencode.allowance;
+      if (typeof al === "number" && Number.isFinite(al) && al >= 0) {
+        allowance = al;
+      }
+    }
+    const bs = usage.opencode.billing_source;
+    if (typeof bs === "string" && bs.length > 0) {
+      billingSource = bs;
     }
   }
-  return { created, prompt_tokens: promptTokens, total_tokens: totalTokens, list_cost: listCost };
+  return {
+    created,
+    prompt_tokens: promptTokens,
+    total_tokens: totalTokens,
+    list_cost: listCost,
+    allowance,
+    billing_source: billingSource,
+  };
 }
 
 function formatMoney9(value: number): string {
@@ -893,6 +929,27 @@ function priceSingleUsage(
 
   const sourceUrl = options.table.sources?.[options.provider] ?? null;
 
+  const providerFigures: Partial<UsagePricingBlock> = {};
+  if (meta.list_cost !== null) {
+    providerFigures.provider_list_cost = meta.list_cost;
+    providerFigures.delta =
+      Math.abs(totalUsd - meta.list_cost) < 1e-12
+        ? 0
+        : Number(Math.abs(totalUsd - meta.list_cost).toPrecision(6));
+    providerFigures.delta_note = "provider rounds at 8 dp";
+  }
+  if (meta.allowance !== null) {
+    providerFigures.provider_allowance = meta.allowance;
+    if (meta.list_cost !== null && meta.list_cost > 0) {
+      providerFigures.allowance_to_list_ratio = Number(
+        (meta.allowance / meta.list_cost).toFixed(6),
+      );
+    }
+  }
+  if (meta.billing_source !== null) {
+    providerFigures.billing_source = meta.billing_source;
+  }
+
   const pricing: UsagePricingBlock = {
     provider: options.provider,
     model: requestedModel,
@@ -909,15 +966,7 @@ function priceSingleUsage(
     total_usd: totalUsd,
     arithmetic,
     ...(peakTotalUsd !== undefined ? { peak_total_usd: peakTotalUsd, peak_arithmetic: peakArithmetic } : {}),
-    ...(meta.list_cost !== null
-      ? {
-          provider_list_cost: meta.list_cost,
-          delta:
-            Math.abs(totalUsd - meta.list_cost) < 1e-12
-              ? 0
-              : Number(Math.abs(totalUsd - meta.list_cost).toPrecision(6)),
-        }
-      : {}),
+    ...providerFigures,
     reproduce: reproduceParts.join(" "),
     attribution: [],
   };
@@ -1079,10 +1128,36 @@ export function renderPricedUsageHuman(item: PricedUsageReport, showAttribution:
     lines.push(`peak total ${formatMoney9(pricing.peak_total_usd)} USD (the table's headline rates)`);
     lines.push(`  = ${pricing.peak_arithmetic}`);
   }
-  if (pricing.provider_list_cost !== undefined && pricing.delta !== undefined) {
-    lines.push(
-      `provider list_cost ${pricing.provider_list_cost} (measured, usage.opencode.list_cost) — delta ${formatDelta(pricing.delta)}`,
-    );
+  if (pricing.provider_list_cost !== undefined || pricing.provider_allowance !== undefined) {
+    const providerParts: string[] = [];
+    if (pricing.provider_list_cost !== undefined) {
+      providerParts.push(`list_cost ${pricing.provider_list_cost} reported (list price)`);
+    }
+    if (pricing.provider_allowance !== undefined) {
+      providerParts.push(
+        `allowance ${pricing.provider_allowance} reported (undefined by provider)`,
+      );
+      if (pricing.provider_list_cost !== undefined) {
+        providerParts.push(
+          pricing.allowance_to_list_ratio !== undefined
+            ? `allowance/list ${pricing.allowance_to_list_ratio.toFixed(6)}`
+            : "allowance/list n/a (list_cost is zero)",
+        );
+      }
+    } else if (pricing.provider_list_cost !== undefined) {
+      providerParts.push("allowance not reported");
+    }
+    if (pricing.billing_source !== undefined) {
+      providerParts.push(`billing_source ${pricing.billing_source}`);
+    }
+    lines.push(`costs      ${providerParts.join(" · ")}`);
+    if (pricing.delta !== undefined) {
+      lines.push(
+        `           measured: read from the payload, never what you spent · delta ${formatDelta(pricing.delta)} vs our listed-price total (${pricing.delta_note ?? "cause not stated"})`,
+      );
+    } else {
+      lines.push("           measured: read from the payload, never what you spent");
+    }
   }
   const basisLine =
     item.created === null

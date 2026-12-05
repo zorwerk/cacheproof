@@ -2145,10 +2145,28 @@ section("provider usage pricing");
     cap3Priced.stdout,
   );
   check(
-    "usage cap-3 --price prints provider list_cost 0.00002698 and delta 2.0e-9",
-    cap3Priced.stdout.includes("list_cost 0.00002698") &&
-      cap3Priced.stdout.includes("measured") &&
-      cap3Priced.stdout.includes("delta 2.0e-9"),
+    "usage cap-3 --price prints both provider figures on one line with ratio and billing_source",
+    (() => {
+      const line = cap3Priced.stdout.split("\n").find((l) => l.startsWith("costs      ")) ?? "";
+      return (
+        line.includes("list_cost 0.00002698 reported (list price)") &&
+        line.includes("allowance 0.00001619 reported (undefined by provider)") &&
+        line.includes("allowance/list 0.600074") &&
+        line.includes("billing_source go")
+      );
+    })(),
+    cap3Priced.stdout,
+  );
+  check(
+    "usage cap-3 --price labels allowance undefined by provider and never calls it the cost",
+    cap3Priced.stdout.includes("reported (undefined by provider)") &&
+      !/allowance[^\n]*\bthe cost is\b/i.test(cap3Priced.stdout),
+    cap3Priced.stdout,
+  );
+  check(
+    "usage cap-3 --price scopes 'measured' to the payload and states the 8 dp cause beside the delta",
+    cap3Priced.stdout.includes("measured: read from the payload, never what you spent") &&
+      cap3Priced.stdout.includes("delta 2.0e-9 vs our listed-price total (provider rounds at 8 dp)"),
     cap3Priced.stdout,
   );
   check(
@@ -2174,7 +2192,11 @@ section("provider usage pricing");
       cap3Json.json.pricing.rates_used["cache-read"].per_mtok === 0.003 &&
       cap3Json.json.pricing.rates_used.output.per_mtok === 0.6 &&
       cap3Json.json.pricing.arithmetic === "89×0.15/1e6 + 2944×0.003/1e6 + 8×0.6/1e6" &&
-      near(cap3Json.json.pricing.total_usd, 2.6982e-5, 1e-12),
+      near(cap3Json.json.pricing.total_usd, 2.6982e-5, 1e-12) &&
+      cap3Json.json.pricing.provider_allowance === 0.00001619 &&
+      cap3Json.json.pricing.allowance_to_list_ratio === 0.600074 &&
+      cap3Json.json.pricing.billing_source === "go" &&
+      cap3Json.json.pricing.delta_note === "provider rounds at 8 dp",
     cap3Json.stdout,
   );
 
@@ -2188,6 +2210,53 @@ section("provider usage pricing");
       near(cap1Json.json.pricing.total_usd, 0.00045675, 1e-12) &&
       near(cap2Json.json.pricing.total_usd, 0.00045975, 1e-12),
     `${cap1Json.json?.pricing?.total_usd} / ${cap2Json.json?.pricing?.total_usd}`,
+  );
+
+  // 7b. Every capture prints the provider's two figures on one line, ratio 0.600000 for cap-1/cap-2.
+  const providerFigureCases = [
+    ["cap-1.json", cap1Json, "0.00045675", "0.00027405", "0.600000"],
+    ["cap-2.json", cap2Json, "0.00045975", "0.00027585", "0.600000"],
+    ["cap-3.json", cap3Json, "0.00002698", "0.00001619", "0.600074"],
+  ];
+  for (const [name, priced, listCost, allowance, ratio] of providerFigureCases) {
+    check(
+      `usage ${name} --price --json carries both provider figures and their ratio`,
+      priced.json?.pricing?.provider_list_cost === Number(listCost) &&
+        priced.json?.pricing?.provider_allowance === Number(allowance) &&
+        priced.json?.pricing?.allowance_to_list_ratio === Number(ratio) &&
+        priced.json?.pricing?.billing_source === "go",
+      JSON.stringify(priced.json?.pricing ?? null),
+    );
+  }
+  for (const [name, listCost, allowance, ratio] of [
+    ["cap-1.json", "0.00045675", "0.00027405", "0.600000"],
+    ["cap-2.json", "0.00045975", "0.00027585", "0.600000"],
+  ]) {
+    const res = run(["usage", path.join(UFIX, name), "--price", "--provider", "deepseek"]);
+    const line = res.stdout.split("\n").find((l) => l.startsWith("costs      ")) ?? "";
+    check(
+      `usage ${name} --price prints both provider figures on one line`,
+      res.code === 0 &&
+        line.includes(`list_cost ${listCost} reported (list price)`) &&
+        line.includes(`allowance ${allowance} reported (undefined by provider)`) &&
+        line.includes(`allowance/list ${ratio}`) &&
+        line.includes("billing_source go"),
+      line || res.stdout,
+    );
+  }
+
+  // 7c. The provenance doc must pin the rates blob the tree actually uses, not an older one.
+  const captureDoc = fs.readFileSync(path.join(UFIX, "CAPTURE.md"), "utf8");
+  const rateBytes = fs.readFileSync(path.join(ROOT, "rates", "rates.json"));
+  const rateBlobSha = require("crypto")
+    .createHash("sha1")
+    .update(`blob ${rateBytes.length}\0`)
+    .update(rateBytes)
+    .digest("hex");
+  check(
+    "CAPTURE.md pins the rates.json blob this tree actually uses",
+    captureDoc.includes(rateBlobSha),
+    `expected blob ${rateBlobSha} in CAPTURE.md`,
   );
 
   // 8. Unknown model refuses cleanly: exit 2, names model + known ids, stdout empty.
