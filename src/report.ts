@@ -93,8 +93,8 @@ export function renderHuman(ctx: ReportContext): string {
   lines.push(`cacheproof ${ctx.version} — ${pricingLine}`);
   lines.push(`provider ${ctx.provider} · model ${ctx.model}${ctx.breakpointPath ? ` · breakpoint ${ctx.breakpointPath}` : " · implicit prefix"}`);
   lines.push("");
-  lines.push(`request A  ${human(ctx.aBytes)} canonical (~${Math.round(ctx.aBytes / 4)} tokens, estimated)`);
-  lines.push(`request B  ${human(ctx.bBytes)} canonical (~${Math.round(ctx.bBytes / 4)} tokens, estimated)`);
+  lines.push(`request A  ${human(ctx.aBytes)} canonical · prompt region model+tools+system+messages (~${Math.round(ctx.aBytes / 4)} tokens, estimated)`);
+  lines.push(`request B  ${human(ctx.bBytes)} canonical · prompt region model+tools+system+messages (~${Math.round(ctx.bBytes / 4)} tokens, estimated)`);
   const share = ctx.cachedBytesB > 0 ? (ctx.sharedBytes / ctx.cachedBytesB) * 100 : 0;
   const basisLine =
     ctx.regionBasis === "shared_prefix"
@@ -119,7 +119,11 @@ export function renderHuman(ctx: ReportContext): string {
     lines.push("verdict: CLEAN — the cached prefix is intact");
   } else {
     const rule = ctx.classification.rule ?? "unknown";
-    lines.push(`verdict: BROKEN PREFIX — rule ${rule} (${ctx.classification.confidence})`);
+    if (ctx.classification.rule === "provider-reported-miss") {
+      lines.push(`verdict: PROVIDER-REPORTED MISS — rule provider-reported-miss (${ctx.classification.confidence})`);
+    } else {
+      lines.push(`verdict: BROKEN PREFIX — rule ${rule} (${ctx.classification.confidence})`);
+    }
     if (ctx.classification.rule) {
       lines.push(`  ${RULE_DESCRIPTIONS[ctx.classification.rule]}`);
     }
@@ -144,6 +148,7 @@ export function renderHuman(ctx: ReportContext): string {
   lines.push("");
 
   const p = ctx.price;
+  const providerMiss = ctx.classification.rule === "provider-reported-miss";
   if (ctx.clean) {
     lines.push(
       `cost per request with the prefix intact: ${formatUsd(p.hitCost)}  ` +
@@ -159,6 +164,17 @@ export function renderHuman(ctx: ReportContext): string {
       // is missing — a figure that names its boundary is worth more than one that
       // quietly absorbs an assumption.
       lines.push(prefillLine(ctx.calls, p.hitCost, p.missCost));
+      lines.push(OMIT_LINE);
+    }
+  } else if (providerMiss) {
+    // The bytes are identical, so a hit/miss multiple computed from them is 1.00x
+    // and says nothing. The provider's number is the finding; the join that would
+    // price it is separate work, and this line must not pretend otherwise.
+    lines.push(
+      `cost per request: not priced from usage — the provider reported the miss; ` +
+        `byte estimate is ~${p.prefixTokens} tok of ~${p.totalTokens} tok (${formatUsd(p.hitCost)} at these rates)`,
+    );
+    if (ctx.calls > 1) {
       lines.push(OMIT_LINE);
     }
   } else {

@@ -19,8 +19,66 @@ import { Canonical, Json, stableStringify } from "./canonical";
 export type Provider = "anthropic" | "openai" | "deepseek";
 export const PROVIDERS: Provider[] = ["anthropic", "openai", "deepseek"];
 
+/**
+ * The prompt region: the only part of a captured line a provider hashes into its
+ * cache key. Real logs carry response-side siblings beside the request (`usage`,
+ * `id`, `created`) and generation parameters (`max_tokens`); none of them are
+ * prompt bytes. One region feeds the byte counts, the divergence offset and the
+ * price totals, so a verdict cannot disagree with the offset it prints.
+ */
+export const PROMPT_KEYS = ["model", "tools", "system", "messages"] as const;
+export type PromptRegion = { [key: string]: Json };
+
+export function promptRegion(raw: Json): PromptRegion {
+  const record = raw as { [key: string]: Json };
+  const region: PromptRegion = {};
+  for (const key of PROMPT_KEYS) {
+    const value = record[key];
+    if (value !== undefined) region[key] = value;
+  }
+  return region;
+}
+
+export interface CacheReadUsage {
+  /** Tokens the provider reported as read from its cache on this call. */
+  cache_read: number;
+  /** Exact JSON path the number came from, e.g. `usage.cache_read_input_tokens`. */
+  path: string;
+}
+
+function readCount(value: Json | undefined): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * The provider's own cache-read count, when the captured line carries `usage`.
+ * Response-side evidence only: it is read, never hashed into the prompt region.
+ * The three shapes here are the ones `cacheproof usage` already understands.
+ */
+export function providerCacheRead(raw: Json): CacheReadUsage | null {
+  if (!isRecord(raw) || !isRecord(raw.usage)) return null;
+  const usage = raw.usage;
+  const anthropic = readCount(usage.cache_read_input_tokens);
+  if (anthropic !== null) return { cache_read: anthropic, path: "usage.cache_read_input_tokens" };
+  if (isRecord(usage.opencode) && isRecord(usage.opencode.tokens)) {
+    const opencode = readCount(usage.opencode.tokens.cache_read);
+    if (opencode !== null) return { cache_read: opencode, path: "usage.opencode.tokens.cache_read" };
+  }
+  if (isRecord(usage.prompt_tokens_details)) {
+    const openai = readCount(usage.prompt_tokens_details.cached_tokens);
+    if (openai !== null) {
+      return { cache_read: openai, path: "usage.prompt_tokens_details.cached_tokens" };
+    }
+  }
+  return null;
+}
+
 export interface Ingested {
   raw: Json;
+  /** `model` + `tools` + `system` + `messages` — the whole cached region, and nothing else. */
+  prompt: PromptRegion;
+  /** Provider-reported cache-read tokens, when the line carries `usage`; never hashed. */
+  usage: CacheReadUsage | null;
   canonical: Canonical;
   /** Dotted paths of the blocks that make up the cached prefix, in wire order. */
   cachedPaths: string[];
@@ -46,9 +104,10 @@ function isRecord(value: Json | undefined): value is { [key: string]: Json } {
 /**
  * A payload is a request when it has a message list and at least one of
  * model / system / tools. Anything else is reported as incomparable (exit 2)
- * rather than guessed at.
+ * rather than guessed at. Returns the PROMPT REGION: response-side siblings are
+ * stripped here, before anything is hashed, so they cannot invent a divergence.
  */
-export function assertRequestShape(raw: Json, label: string): void {
+export function assertRequestShape(raw: Json, label: string): PromptRegion {
   if (!isRecord(raw)) {
     throw new IngestError(`${label}: not a JSON object (a request body is expected)`);
   }
@@ -59,6 +118,7 @@ export function assertRequestShape(raw: Json, label: string): void {
   if (anchors.length === 0) {
     throw new IngestError(`${label}: no "model", "system" or "tools" — not a comparable request`);
   }
+  return promptRegion(raw);
 }
 
 interface WireBlock {
@@ -98,9 +158,10 @@ function wireBlocks(raw: { [key: string]: Json }): WireBlock[] {
 }
 
 export function ingest(raw: Json, provider: Provider, label: string): Ingested {
-  assertRequestShape(raw, label);
-  const canonical = stableStringify(raw);
-  const record = raw as { [key: string]: Json };
+  const prompt = assertRequestShape(raw, label);
+  const canonical = stableStringify(prompt);
+  const usage = providerCacheRead(raw);
+  const record = prompt;
 
   if (provider === "anthropic") {
     const blocks = wireBlocks(record);
@@ -121,6 +182,8 @@ export function ingest(raw: Json, provider: Provider, label: string): Ingested {
     const cachedBytes = cachedBlockTexts.reduce((total, text) => total + Buffer.byteLength(text, "utf8"), 0);
     return {
       raw,
+      prompt,
+      usage,
       canonical,
       cachedPaths,
       cachedBytes,
@@ -129,10 +192,12 @@ export function ingest(raw: Json, provider: Provider, label: string): Ingested {
     };
   }
 
-  // Implicit providers: nothing is declared, so the whole payload is the region
+  // Implicit providers: nothing is declared, so the whole prompt region is what
   // the provider may have cached, and the shared prefix decides the hit.
   return {
     raw,
+    prompt,
+    usage,
     canonical,
     cachedPaths: ["tools", "system", "messages"],
     cachedBytes: canonical.bytes.length,

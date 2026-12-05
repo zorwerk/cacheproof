@@ -1,12 +1,12 @@
 {
-  "canonical_bytes_a": 879,
-  "canonical_bytes_b": 1182,
+  "canonical_bytes_a": 861,
+  "canonical_bytes_b": 1164,
   "exit": 1,
   "expected_byte_a": 99,
   "expected_byte_b": 116,
-  "offset": 179,
+  "offset": 161,
   "rule": "retrieval-insert",
-  "shared_bytes": 179,
+  "shared_bytes": 161,
   "unit": "utf-8 bytes",
   "why": "a retrieved-context block is injected above the breakpoint"
 }

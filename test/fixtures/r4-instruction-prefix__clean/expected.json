@@ -1,12 +1,12 @@
 {
-  "canonical_bytes_a": 879,
-  "canonical_bytes_b": 935,
+  "canonical_bytes_a": 861,
+  "canonical_bytes_b": 917,
   "exit": 0,
   "expected_byte_a": 87,
   "expected_byte_b": 70,
-  "offset": 52,
+  "offset": 34,
   "rule": null,
-  "shared_bytes": 52,
+  "shared_bytes": 34,
   "unit": "utf-8 bytes",
   "why": "the per-call instruction rides below the breakpoint"
 }

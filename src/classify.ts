@@ -20,6 +20,7 @@ export type RuleId =
   | "retrieval-insert"
   | "instruction-prefix"
   | "volatile-above-breakpoint"
+  | "provider-reported-miss"
   | "unclassified-cached-change";
 
 export const RULE_IDS: RuleId[] = [
@@ -28,6 +29,7 @@ export const RULE_IDS: RuleId[] = [
   "retrieval-insert",
   "instruction-prefix",
   "template-swap",
+  "provider-reported-miss",
   "unclassified-cached-change",
 ];
 
@@ -42,6 +44,8 @@ export const RULE_DESCRIPTIONS: Record<RuleId, string> = {
     "A per-call instruction is concatenated in front of the stable block instead of after it.",
   "template-swap":
     "The model or the message template changed, so the cached region re-tokenises.",
+  "provider-reported-miss":
+    "The provider's own usage says the cache did not hit (cache_read_input_tokens fell) while the prompt bytes are unchanged.",
   "unclassified-cached-change":
     "The cached prefix changed but matches no named rule. Still a broken prefix; cause unknown.",
 };
@@ -140,8 +144,8 @@ export function classify(
   boundary: ClassifyBoundary = {},
 ): Classification {
   const cachedChanges = changes.filter((change) => isInCachedRegion(change.path, a.cachedPaths));
-  const aRecord = a.raw as { [key: string]: Json };
-  const bRecord = b.raw as { [key: string]: Json };
+  const aRecord = a.prompt;
+  const bRecord = b.prompt;
 
   // A model or template switch invalidates the cache without touching a cached
   // byte, because the cache is keyed on the model too. It is a cache defect even
@@ -170,12 +174,51 @@ export function classify(
   const rolesB = roleSequence(bRecord);
   const rolesChanged = rolesA.length > 0 && rolesA.join(",") !== rolesB.join(",");
 
+  // The provider's own accounting, read from the response side beside the request.
+  // Identical prompt bytes with a falling cache_read is a real miss the bytes
+  // cannot show; CLEAN there is the defect this rule exists to prevent. It is
+  // only consulted when the prompt region is byte-identical, because a changed
+  // prefix explains its own miss through the rules below.
+  const reportedMiss =
+    a.canonical.text === b.canonical.text &&
+    a.usage !== null &&
+    b.usage !== null &&
+    b.usage.cache_read < a.usage.cache_read
+      ? { before: a.usage.cache_read, after: b.usage.cache_read, path: a.usage.path }
+      : null;
+
   const inCachedRegion =
-    cachedChanges.length > 0 || modelChanged || rolesChanged || boundary.regionTruncated === true;
+    cachedChanges.length > 0 ||
+    modelChanged ||
+    rolesChanged ||
+    boundary.regionTruncated === true ||
+    reportedMiss !== null;
   const evidence: string[] = [];
 
   if (!inCachedRegion) {
     return { rule: null, confidence: "none", evidence: ["no change inside the cached prefix"], inCachedRegion, cachedChanges, allChanges: changes };
+  }
+
+  // 0. provider-reported-miss — the bytes agree and the provider says they did not hit.
+  if (reportedMiss) {
+    evidence.push(
+      `provider reported a cache miss: ${reportedMiss.path} ${reportedMiss.before} -> ${reportedMiss.after} ` +
+        `while the prompt region is byte-identical (${a.canonical.bytes.length} canonical bytes)`,
+    );
+    const usageChange: Change = {
+      path: reportedMiss.path,
+      kind: "changed",
+      before: reportedMiss.before,
+      after: reportedMiss.after,
+    };
+    return {
+      rule: "provider-reported-miss",
+      confidence: "high",
+      evidence,
+      inCachedRegion,
+      cachedChanges: [usageChange],
+      allChanges: changes,
+    };
   }
 
   // 1. tool-order — same definitions, different array order.

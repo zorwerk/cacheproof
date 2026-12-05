@@ -5,6 +5,9 @@ dist/
 .DS_Store
 *.tgz
 
+# Local git worktrees — a checkout of another branch, never content of this one
+worktrees/
+
 
 # Written by the GitHub Action and by local action-run.sh tests
 cacheproof-report.json
