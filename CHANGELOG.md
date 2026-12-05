@@ -2,12 +2,14 @@
 
 All notable changes to `cacheproof` will be documented in this file.
 
-## Unreleased
+## 0.3.4 — 2026-12-05
+<!-- ships: eb8f506 -->
 
-### Added
-- **`cacheproof usage --price` (C2):** prices captured provider `usage` payloads against `rates/rates.json` with explicit `--provider` and payload/flag model resolution (never defaulting), UTC off-peak/peak basis derivation from `created`, fail-closed refusals for a non-zero split cache write **and** for a duration-less cache-creation bucket, fail-closed refusal to price additive reasoning tokens, full arithmetic to 9 decimal places, a `reproduce` line on every priced file, and **both** provider cost fields printed on one line with their ratio and `billing_source` — `list_cost` labelled `reported (list price)`, the undefined `allowance` labelled `reported (undefined by provider)`, no winner picked — with `measured` scoped to "read from the payload" and the delta's cause stated ("provider rounds at 8 dp").
-- **Prefix-granular miss attribution (C3):** when two or more payloads are passed to `usage --price`, orders by `created` and attributes the broken prefix `[reused, min(prior_prompt, reused + input))`, miss/hit cost, and excess cost per consecutive pair.
-- **Ratio guard on `price`:** `cacheproof price` now withholds the miss/hit multiple (`multiple: null` in `--json`) unless both `--provider` and `--model` are named explicitly, and prints a `reproduce` / `invocation` command on every run.
+### Changed
+- **Both provider cost figures are printed on one line** — `list_cost`, labelled `reported (list price)`, and the payload's `allowance`, labelled `reported (undefined by provider)` — with their ratio and `billing_source`, and neither named the winner. `measured` is scoped to "read from the payload". <!-- by: 8d6e217 -->
+- **The rounding that causes the delta is named in the output:** "provider rounds at 8 dp". <!-- by: 8d6e217 -->
+- **The rates blob the recorded payloads are priced against is pinned** — `test/provider-usage/CAPTURE.md` names `d41690e5f6…adde`, the sha1 of `rates/rates.json` in this tree; the suite compares that blob, not any hash that appears in the doc. <!-- by: 6eead85 -->
+- **`CAPTURE.md` records what the captured pages show** — the 14-line rate block is identical across the captured blobs, not the whole `deepseek-flash` row. <!-- by: 09b2a3a -->
 
 ## 0.3.3 — 2026-12-04
 <!-- ships: 6ce6e46 -->
