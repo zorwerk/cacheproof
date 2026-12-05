@@ -275,6 +275,8 @@ const flat = runJson([
   "price",
   "--rates",
   flatRates,
+  "--provider",
+  "anthropic",
   "--model",
   "flat",
   "--tokens-prefix",
@@ -1096,14 +1098,8 @@ section("rate fields that nothing reads");
   const unread = [...fields].filter((f) => !new RegExp(`\\b${f}\\b`).test(code)).sort();
 
   const DECLARED_UNREAD = {
-    output_per_mtok: "priced by nothing: check/diff compare prefill miss vs hit, where output tokens are equal and cancel. See the follow-up card — a 'bill' without output is a prefill bill.",
     cache_write_12h_per_mtok: "recorded because the vendor publishes it; no TTL variant is modelled yet",
-    cache_write_1h_per_mtok: "same — Anthropic 1h writes are recorded, not priced",
-    cache_write_1h_multiplier: "same",
-    offpeak_input_per_mtok: "DeepSeek off-peak is recorded; the table prices at peak on purpose so no estimate is optimistic",
-    offpeak_cache_read_per_mtok: "same",
-    offpeak_output_per_mtok: "same",
-    inferred_fields: "read by the suite, not by the CLI: it exists so the provenance check can name a figure the vendor page does not print, instead of a reader taking a computed value for a quoted one",
+    cache_write_1h_multiplier: "recorded on Anthropic rows alongside cache_write_1h_per_mtok; not used for pricing",
   };
 
   const undeclared = unread.filter((f) => !DECLARED_UNREAD[f]);
@@ -2114,6 +2110,333 @@ section("provider usage");
   );
 
   fs.rmSync(tmpUsage, { recursive: true, force: true });
+}
+
+section("provider usage pricing");
+
+{
+  const fs = require("fs");
+  const os = require("os");
+  const UFIX = path.join(ROOT, "test", "provider-usage");
+  const tmpPriced = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-usage-price-"));
+
+  // 1-5. cap-3 priced against deepseek off-peak rates.
+  const cap3Priced = run(["usage", path.join(UFIX, "cap-3.json"), "--price", "--provider", "deepseek"]);
+  check("usage cap-3 --price exits 0", cap3Priced.code === 0, `exit ${cap3Priced.code} ${cap3Priced.stderr.trim()}`);
+  check(
+    "usage cap-3 --price prints input 89 at 0.15/Mtok = 0.000013350",
+    /input\s+89\s+0\.15\/Mtok\s+0\.000013350/.test(cap3Priced.stdout),
+    cap3Priced.stdout,
+  );
+  check(
+    "usage cap-3 --price prints cache-read 2944 at 0.003/Mtok = 0.000008832",
+    /cache-read\s+2944\s+0\.003\/Mtok\s+0\.000008832/.test(cap3Priced.stdout),
+    cap3Priced.stdout,
+  );
+  check(
+    "usage cap-3 --price prints output 8 at 0.6/Mtok = 0.000004800",
+    /output\s+8\s+0\.6\/Mtok\s+0\.000004800/.test(cap3Priced.stdout),
+    cap3Priced.stdout,
+  );
+  check(
+    "usage cap-3 --price prints total 0.000026982 and arithmetic verbatim",
+    cap3Priced.stdout.includes("total (off-peak) 0.000026982 USD") &&
+      cap3Priced.stdout.includes("= 89×0.15/1e6 + 2944×0.003/1e6 + 8×0.6/1e6"),
+    cap3Priced.stdout,
+  );
+  check(
+    "usage cap-3 --price prints provider list_cost 0.00002698 and delta 2.0e-9",
+    cap3Priced.stdout.includes("list_cost 0.00002698") &&
+      cap3Priced.stdout.includes("measured") &&
+      cap3Priced.stdout.includes("delta 2.0e-9"),
+    cap3Priced.stdout,
+  );
+  check(
+    "usage cap-3 --price basis says off-peak and names Thu 2026-12-03 13:38:56 UTC",
+    /basis\s+off-peak:.*Thu 2026-12-03 13:38:56 UTC/.test(cap3Priced.stdout),
+    cap3Priced.stdout,
+  );
+  check(
+    "usage cap-3 --price reasoning says inside output with total_tokens 3041 ==",
+    /reasoning is inside output \(total_tokens 3041 == 89 \+ 2944 \+ 0 \+ 8\)/.test(cap3Priced.stdout),
+    cap3Priced.stdout,
+  );
+
+  // 6. --json carries per-class rates, arithmetic, and total_usd near 2.6982e-5.
+  const cap3Json = runJson(["usage", path.join(UFIX, "cap-3.json"), "--price", "--provider", "deepseek"]);
+  check("usage cap-3 --price --json exits 0", cap3Json.code === 0, cap3Json.stderr.trim());
+  check(
+    "usage cap-3 --price --json carries rates_used, arithmetic, and total_usd near 2.6982e-5",
+    cap3Json.json &&
+      cap3Json.json.pricing &&
+      cap3Json.json.pricing.rates_used &&
+      cap3Json.json.pricing.rates_used.input.per_mtok === 0.15 &&
+      cap3Json.json.pricing.rates_used["cache-read"].per_mtok === 0.003 &&
+      cap3Json.json.pricing.rates_used.output.per_mtok === 0.6 &&
+      cap3Json.json.pricing.arithmetic === "89×0.15/1e6 + 2944×0.003/1e6 + 8×0.6/1e6" &&
+      near(cap3Json.json.pricing.total_usd, 2.6982e-5, 1e-12),
+    cap3Json.stdout,
+  );
+
+  // 7. cap-1 prices to 0.000456750 and cap-2 prices to 0.000459750.
+  const cap1Json = runJson(["usage", path.join(UFIX, "cap-1.json"), "--price", "--provider", "deepseek"]);
+  const cap2Json = runJson(["usage", path.join(UFIX, "cap-2.json"), "--price", "--provider", "deepseek"]);
+  check(
+    "usage cap-1 prices to 0.000456750 and cap-2 to 0.000459750",
+    cap1Json.json &&
+      cap2Json.json &&
+      near(cap1Json.json.pricing.total_usd, 0.00045675, 1e-12) &&
+      near(cap2Json.json.pricing.total_usd, 0.00045975, 1e-12),
+    `${cap1Json.json?.pricing?.total_usd} / ${cap2Json.json?.pricing?.total_usd}`,
+  );
+
+  // 8. Unknown model refuses cleanly: exit 2, names model + known ids, stdout empty.
+  const unknownModel = run([
+    "usage",
+    path.join(UFIX, "cap-3.json"),
+    "--price",
+    "--provider",
+    "deepseek",
+    "--model",
+    "deepseek-flashh",
+  ]);
+  check("usage --price unknown model exits 2", unknownModel.code === 2, `exit ${unknownModel.code}`);
+  check(
+    "usage --price unknown model names model and known ids on stderr with empty stdout",
+    unknownModel.stdout === "" &&
+      /deepseek-flashh/.test(unknownModel.stderr) &&
+      /deepseek-flash/.test(unknownModel.stderr),
+    `${unknownModel.stdout} || ${unknownModel.stderr}`,
+  );
+
+  // 9. Missing --provider and missing model both refuse (never default).
+  const missingProv = run(["usage", path.join(UFIX, "cap-3.json"), "--price"]);
+  check(
+    "usage --price without --provider exits 2 with named reason",
+    missingProv.code === 2 &&
+      missingProv.stdout === "" &&
+      /usage --price needs --provider/.test(missingProv.stderr),
+    `${missingProv.code} ${missingProv.stderr.trim()}`,
+  );
+  const noModelFile = path.join(tmpPriced, "no-model.json");
+  fs.writeFileSync(
+    noModelFile,
+    JSON.stringify({
+      created: 1796305136,
+      usage: {
+        prompt_tokens: 100,
+        completion_tokens: 10,
+        total_tokens: 110,
+        opencode: {
+          tokens: { input: 100, output: 10, reasoning: 0, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0 },
+        },
+      },
+    }),
+  );
+  const missingModel = run(["usage", noModelFile, "--price", "--provider", "deepseek"]);
+  check(
+    "usage --price without model in payload or flag exits 2 instead of pricing default_model",
+    missingModel.code === 2 &&
+      missingModel.stdout === "" &&
+      /refusing to price the provider default/.test(missingModel.stderr),
+    `${missingModel.code} ${missingModel.stderr.trim()}`,
+  );
+
+  // 10. Non-zero cache_write_5m refuses (exit 2 naming cache_write_5m).
+  const splitWriteFile = path.join(tmpPriced, "split-write.json");
+  fs.writeFileSync(
+    splitWriteFile,
+    JSON.stringify({
+      model: "deepseek-v4.1-flash",
+      created: 1796305136,
+      usage: {
+        prompt_tokens: 500,
+        completion_tokens: 10,
+        total_tokens: 510,
+        opencode: {
+          tokens: { input: 0, output: 10, reasoning: 0, cache_read: 0, cache_write_5m: 500, cache_write_1h: 0 },
+        },
+      },
+    }),
+  );
+  const splitWriteRes = run(["usage", splitWriteFile, "--price", "--provider", "deepseek"]);
+  check(
+    "usage --price with cache_write_5m=500 exits 2 naming cache_write_5m",
+    splitWriteRes.code === 2 &&
+      splitWriteRes.stdout === "" &&
+      /cache_write_5m/.test(splitWriteRes.stderr),
+    `${splitWriteRes.code} ${splitWriteRes.stderr.trim()}`,
+  );
+
+  // 10b. A duration-less cache-creation bucket refuses too: a 5m write and a 1h write bill
+  // by different rates, so one un-TTL'd bucket cannot be priced without picking one.
+  const anthropicWriteFile = path.join(tmpPriced, "anthropic-write.json");
+  fs.writeFileSync(
+    anthropicWriteFile,
+    JSON.stringify({
+      model: "claude-sonnet-5-5",
+      created: 1796305136,
+      usage: { input_tokens: 10, cache_creation_input_tokens: 500, cache_read_input_tokens: 0, output_tokens: 0 },
+    }),
+  );
+  const anthropicWriteRes = run(["usage", anthropicWriteFile, "--price", "--provider", "anthropic"]);
+  check(
+    "usage --price refuses a cache-creation bucket with no TTL, naming the duration ambiguity",
+    anthropicWriteRes.code === 2 &&
+      anthropicWriteRes.stdout === "" &&
+      /no TTL/.test(anthropicWriteRes.stderr) &&
+      /picking a duration/.test(anthropicWriteRes.stderr),
+    `${anthropicWriteRes.code} ${anthropicWriteRes.stderr.trim()}`,
+  );
+
+  // 10c. The Anthropic rows carry no output rate, so a payload with completion tokens must
+  // refuse rather than print a bill that silently omits output.
+  const anthropicOutFile = path.join(tmpPriced, "anthropic-output.json");
+  fs.writeFileSync(
+    anthropicOutFile,
+    JSON.stringify({
+      model: "claude-sonnet-5-5",
+      created: 1796305136,
+      usage: { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 20 },
+    }),
+  );
+  const anthropicOutRes = run(["usage", anthropicOutFile, "--price", "--provider", "anthropic"]);
+  check(
+    "usage --price refuses an Anthropic payload whose row declares no output rate",
+    anthropicOutRes.code === 2 &&
+      anthropicOutRes.stdout === "" &&
+      /declares no output_per_mtok/.test(anthropicOutRes.stderr),
+    `${anthropicOutRes.code} ${anthropicOutRes.stderr.trim()}`,
+  );
+
+  // 11. Additive reasoning with reasoning=5 refuses (exit 2 naming reasoning).
+  const additiveReasonFile = path.join(tmpPriced, "additive-reasoning.json");
+  fs.writeFileSync(
+    additiveReasonFile,
+    JSON.stringify({
+      model: "deepseek-v4.1-flash",
+      created: 1796305136,
+      usage: {
+        prompt_tokens: 100,
+        completion_tokens: 15,
+        total_tokens: 115,
+        opencode: {
+          tokens: { input: 100, output: 10, reasoning: 5, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0 },
+        },
+      },
+    }),
+  );
+  const additiveReasonRes = run(["usage", additiveReasonFile, "--price", "--provider", "deepseek"]);
+  check(
+    "usage --price with additive reasoning=5 exits 2 naming reasoning and unpriced",
+    additiveReasonRes.code === 2 &&
+      additiveReasonRes.stdout === "" &&
+      /reasoning/.test(additiveReasonRes.stderr) &&
+      /unpriced/.test(additiveReasonRes.stderr),
+    `${additiveReasonRes.code} ${additiveReasonRes.stderr.trim()}`,
+  );
+
+  // 12. C3 multi-file attribution on cap-1, cap-2, cap-3.
+  const multiPriced = run([
+    "usage",
+    path.join(UFIX, "cap-1.json"),
+    path.join(UFIX, "cap-2.json"),
+    path.join(UFIX, "cap-3.json"),
+    "--price",
+    "--provider",
+    "deepseek",
+  ]);
+  check("usage cap-1..3 --price exits 0", multiPriced.code === 0, multiPriced.stderr.trim());
+  check(
+    "C3 cap-1 notes no prior payload",
+    multiPriced.stdout.includes("no prior payload in this invocation — nothing to attribute"),
+    multiPriced.stdout,
+  );
+  check(
+    "C3 cap-1->cap-2 attributes whole 3033-token prior prefix and excess 0.000445851",
+    multiPriced.stdout.includes("3033 tokens — whole 3033-token prior prefix broke") &&
+      multiPriced.stdout.includes("0.000445851 USD"),
+    multiPriced.stdout,
+  );
+  check(
+    "C3 cap-2->cap-3 attributes [2944, 3033), 89 tokens, excess 0.000013083",
+    multiPriced.stdout.includes("[2944, 3033) (89 tokens)") &&
+      multiPriced.stdout.includes("0.000013083 USD"),
+    multiPriced.stdout,
+  );
+
+  // 13. Ratio guard on `price` (withheld without both flags; printed with both flags; differing ratios).
+  const guardedHuman = run(["price", "--tokens-prefix", "2000", "--tokens-total", "2437"]);
+  check(
+    "price without --provider/--model prints miss, prints multiple withheld, and omits x-multiple",
+    guardedHuman.code === 0 &&
+      /miss /.test(guardedHuman.stdout) &&
+      /multiple\s+withheld/.test(guardedHuman.stdout) &&
+      !/\d+\.\d{4}x/.test(guardedHuman.stdout),
+    guardedHuman.stdout,
+  );
+  const guardedJson = runJson(["price", "--tokens-prefix", "2000", "--tokens-total", "2437"]);
+  const namedHuman = run([
+    "price",
+    "--tokens-prefix",
+    "2000",
+    "--tokens-total",
+    "2437",
+    "--provider",
+    "deepseek",
+    "--model",
+    "deepseek-flash",
+  ]);
+  const namedJson = runJson([
+    "price",
+    "--tokens-prefix",
+    "2000",
+    "--tokens-total",
+    "2437",
+    "--provider",
+    "deepseek",
+    "--model",
+    "deepseek-flash",
+  ]);
+  const defaultNamedJson = runJson([
+    "price",
+    "--tokens-prefix",
+    "2000",
+    "--tokens-total",
+    "2437",
+    "--provider",
+    "anthropic",
+    "--model",
+    "claude-3-5-sonnet",
+  ]);
+  check(
+    "price with both --provider and --model prints multiple and reproduce line",
+    namedHuman.code === 0 &&
+      /\d+\.\d{4}x/.test(namedHuman.stdout) &&
+      /reproduce\s+cacheproof price --provider deepseek --model deepseek-flash/.test(namedHuman.stdout),
+    namedHuman.stdout,
+  );
+  check(
+    "price --json multiple is null when withheld, number when named, and differs from the default provider's ratio",
+    guardedJson.json &&
+      guardedJson.json.multiple === null &&
+      typeof guardedJson.json.multiple_withheld === "string" &&
+      namedJson.json &&
+      typeof namedJson.json.multiple === "number" &&
+      // The live proof from t_7dd20a6a: the same token pair prices to a different multiple
+      // per provider/model, which is exactly why the guarded form must not print one.
+      near(namedJson.json.multiple, 5.109, 0.001) &&
+      near(defaultNamedJson.json.multiple, 4.7822, 0.001),
+    `${guardedJson.stdout} || ${namedJson.stdout} || ${defaultNamedJson.stdout}`,
+  );
+  const priceOnCheck = run(["check", path.join(UFIX, "cap-1.json"), "--price"]);
+  check(
+    "--price outside usage is refused, not silently ignored",
+    priceOnCheck.code === 2 && /--price is only valid on usage/.test(priceOnCheck.stderr),
+    priceOnCheck.stderr.trim(),
+  );
+
+  fs.rmSync(tmpPriced, { recursive: true, force: true });
 }
 
 section("gateway v0.2");

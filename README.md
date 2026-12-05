@@ -131,9 +131,44 @@ a client configured with `base_url = https://api.openai.com/v1` posting `/chat/c
 the prefix is not doubled.
 
 Options: `--provider anthropic|openai|deepseek` · `--model <name>` · `--rates <file>` ·
-`--max-miss-multiple <n>` (default 1.0) · `--calls <n>` (prefill cost only — see below) · `--json` ·
+`--max-miss-multiple <n>` (default 1.0) · `--calls <n>` (prefill cost only — see below) · `--price` · `--json` ·
 `--port <n>` · `--upstream <url>` ·
 `--baseline <file>` · `--write-baseline <file>` · `--fail-on-new-miss`.
+
+### Priced provider usage
+
+`cacheproof usage --price` prices a captured provider response directly from its `usage` payload and `rates/rates.json` (`--provider` is required and no default model is assumed; pass multiple captures to attribute prefix misses across consecutive calls):
+
+```
+$ cacheproof usage test/provider-usage/cap-3.json --price --provider deepseek
+
+cacheproof 0.3.3 — provider usage, priced
+
+file     test/provider-usage/cap-3.json
+model    deepseek-v4.1-flash -> deepseek/deepseek-flash
+provider deepseek (--provider)
+shape    opencode
+
+  class        tokens   rate        cost         source
+  input        89       0.15/Mtok   0.000013350  usage.opencode.tokens.input [offpeak_input_per_mtok, verified]
+  cache-read   2944     0.003/Mtok  0.000008832  usage.opencode.tokens.cache_read [offpeak_cache_read_per_mtok, verified]
+  cache-write  0        -           0.000000000  usage.opencode.tokens.cache_write_5m (0) + usage.opencode.tokens.cache_write_1h (0) — 0 tokens, rate not required
+  output       8        0.6/Mtok    0.000004800  usage.opencode.tokens.output [offpeak_output_per_mtok, verified]
+  reasoning    8        0           0.000000000  usage.opencode.tokens.reasoning — reasoning is inside output (total_tokens 3041 == 89 + 2944 + 0 + 8); priced at zero, not double-billed
+
+total (off-peak) 0.000026982 USD
+  = 89×0.15/1e6 + 2944×0.003/1e6 + 8×0.6/1e6
+peak total 0.000053964 USD (the table's headline rates)
+  = 89×0.3/1e6 + 2944×0.006/1e6 + 8×1.2/1e6
+provider list_cost 0.00002698 (measured, usage.opencode.list_cost) — delta 2.0e-9
+basis  off-peak: created 1796305136 = Thu 2026-12-03 13:38:56 UTC, outside 01:00-04:00 / 06:00-10:00 UTC Mon-Fri
+row    deepseek/deepseek-flash — provenance verified — as_of 2026-12-03 — https://api-docs.deepseek.com/quick_start/pricing
+reproduce  cacheproof usage test/provider-usage/cap-3.json --price --provider deepseek --model deepseek-v4.1-flash
+```
+
+*(The run also echoes the provider's raw `usage` object verbatim after the priced table, exactly as `usage` without `--price` does; that echo is elided from this transcript, not from the output.)*
+
+On `cacheproof price`, the miss/hit multiple is withheld unless both `--provider` and `--model` are named explicitly, because the provider default is a convention rather than a measurement.
 
 ### Provider headers, and what the gateway does with them
 

@@ -9,6 +9,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ModelRate, ProviderRate, RateTable, resolveRate } from "./price";
 
 export class UsageError extends Error {}
 
@@ -510,6 +511,625 @@ export function renderUsageHuman(report: ParsedUsageReport): string {
         ? "MISMATCH"
         : "n/a";
   lines.push(`reconciliation: ${recTag} — ${report.reconciliation.detail}`);
+  lines.push("");
+  lines.push("raw usage:");
+  lines.push(JSON.stringify(report.usage, null, 2));
+
+  return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Checkpoint 2 + 3: Priced provider usage & prefix-granular miss attribution
+// ---------------------------------------------------------------------------
+
+export type RateBasis = "off-peak" | "peak";
+
+export interface PricedRateInfo {
+  per_mtok: number | null;
+  field: string | null;
+  provenance: string | null;
+  inferred: boolean;
+}
+
+export interface PricedClassInfo {
+  tokens: number | null;
+  cost: number | null;
+  note?: string;
+}
+
+export interface AttributionEntry {
+  status: "no-prior" | "fully-reused" | "miss" | "unavailable";
+  detail?: string;
+  prior_file?: string;
+  prior_prompt?: number | null;
+  reused_from_cache?: number | null;
+  broken_segment?: { start: number; end: number; tokens: number };
+  miss_rate_per_mtok?: number | null;
+  hit_rate_per_mtok?: number | null;
+  cost_at_miss_rate_usd?: number;
+  cost_if_cached_usd?: number;
+  excess_usd?: number;
+  segment_identity?: string;
+}
+
+export interface UsagePricingBlock {
+  provider: string;
+  model: string;
+  rate_row: string;
+  basis: RateBasis;
+  basis_reason: string;
+  row_provenance: string | null;
+  as_of: string;
+  source_url: string | null;
+  rates_used: Record<UsageClassName, PricedRateInfo>;
+  classes: Record<UsageClassName, PricedClassInfo>;
+  /** The input / cache-read rate actually in force for this call, kept for attribution even
+   *  when the class itself reported zero tokens (a zero class prints no rate, but a miss is
+   *  still measured against the two rates the payload would have paid). */
+  input_rate_per_mtok: number;
+  cache_read_rate_per_mtok: number;
+  total_usd: number;
+  arithmetic: string;
+  peak_total_usd?: number;
+  peak_arithmetic?: string;
+  provider_list_cost?: number;
+  delta?: number;
+  reproduce: string;
+  attribution: AttributionEntry[];
+}
+
+export interface PricedUsageReport {
+  report: ParsedUsageReport;
+  created: number | null;
+  prompt_tokens: number | null;
+  total_tokens: number | null;
+  pricing: UsagePricingBlock;
+}
+
+export interface PriceUsageOptions {
+  provider: string;
+  model?: string;
+  ratesFile?: string;
+  table: RateTable;
+}
+
+const UTC_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const SEGMENT_IDENTITY_NOTE =
+  "not available: a usage payload reports counts, not request structure; pass the request bodies to 'cacheproof check <prev-request> <cur-request>' to name the block that broke";
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function formatUtcTimestamp(epochSeconds: number): string {
+  const d = new Date(epochSeconds * 1000);
+  const day = UTC_DAYS[d.getUTCDay()] ?? "UTC";
+  return `${day} ${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())} UTC`;
+}
+
+function isPeakWindowUtc(epochSeconds: number): boolean {
+  const d = new Date(epochSeconds * 1000);
+  const dow = d.getUTCDay(); // 0=Sun .. 6=Sat
+  if (dow === 0 || dow === 6) return false;
+  const hour = d.getUTCHours();
+  return (hour >= 1 && hour < 4) || (hour >= 6 && hour < 10);
+}
+
+function selectRateBasis(
+  created: number | null,
+  row: ModelRate,
+): { basis: RateBasis; reason: string } {
+  const hasOffpeak =
+    row.offpeak_input_per_mtok !== undefined &&
+    row.offpeak_cache_read_per_mtok !== undefined &&
+    row.offpeak_output_per_mtok !== undefined;
+
+  if (created === null) {
+    return { basis: "peak", reason: "no created timestamp in the payload" };
+  }
+  const stamp = formatUtcTimestamp(created);
+  if (!hasOffpeak) {
+    return { basis: "peak", reason: `created ${created} = ${stamp}, row has no off-peak rates` };
+  }
+  if (isPeakWindowUtc(created)) {
+    return {
+      basis: "peak",
+      reason: `created ${created} = ${stamp}, inside 01:00-04:00 / 06:00-10:00 UTC Mon-Fri (Chinese public holidays are not modelled; the vendor bills them as off-peak)`,
+    };
+  }
+  return {
+    basis: "off-peak",
+    reason: `created ${created} = ${stamp}, outside 01:00-04:00 / 06:00-10:00 UTC Mon-Fri`,
+  };
+}
+
+function readPayloadMeta(file: string): {
+  created: number | null;
+  prompt_tokens: number | null;
+  total_tokens: number | null;
+  list_cost: number | null;
+} {
+  const raw = fs.readFileSync(path.resolve(file), "utf8");
+  const doc = JSON.parse(raw.replace(/^\uFEFF/, "")) as Record<string, unknown>;
+  let created: number | null = null;
+  if (Object.prototype.hasOwnProperty.call(doc, "created") && doc.created !== undefined) {
+    if (typeof doc.created !== "number" || !Number.isFinite(doc.created) || doc.created < 0) {
+      throw new UsageError(`${file}: "created" must be a non-negative epoch seconds number`);
+    }
+    created = doc.created;
+  }
+  const usage = doc.usage as Record<string, unknown>;
+  const promptTokens = readNonNegInt(usage, "prompt_tokens", "usage.prompt_tokens", file);
+  const totalTokens = readNonNegInt(usage, "total_tokens", "usage.total_tokens", file);
+  let listCost: number | null = null;
+  if (isPlainObject(usage.opencode) && usage.opencode.list_cost !== undefined) {
+    const lc = usage.opencode.list_cost;
+    if (typeof lc === "number" && Number.isFinite(lc) && lc >= 0) {
+      listCost = lc;
+    }
+  }
+  return { created, prompt_tokens: promptTokens, total_tokens: totalTokens, list_cost: listCost };
+}
+
+function formatMoney9(value: number): string {
+  return value.toFixed(9);
+}
+
+function formatDelta(delta: number): string {
+  if (delta === 0) return "0";
+  if (delta < 1e-4) return Number(delta.toPrecision(6)).toExponential(1);
+  return delta.toFixed(9);
+}
+
+function priceSingleUsage(
+  file: string,
+  options: PriceUsageOptions,
+): PricedUsageReport {
+  const report = inspectUsageFile(file);
+  const meta = readPayloadMeta(file);
+
+  const requestedModel = options.model ?? report.model;
+  if (!requestedModel) {
+    throw new UsageError(
+      `${file}: the payload reports no model and --model was not given — refusing to price the provider default`,
+    );
+  }
+
+  const resolved: { rate: ModelRate; provider: ProviderRate; model: string } = resolveRate(
+    options.table,
+    options.provider,
+    requestedModel,
+  );
+  const row = resolved.rate;
+  const rowId = `${options.provider}/${resolved.model}`;
+  const provenance = row.provenance ?? null;
+  const inferredSet = new Set(row.inferred_fields ?? []);
+  const { basis, reason: basisReason } = selectRateBasis(meta.created, row);
+
+  const pickField = (
+    peakField: keyof ModelRate,
+    offpeakField?: keyof ModelRate,
+  ): { field: string; perMtok: number } => {
+    if (basis === "off-peak" && offpeakField) {
+      const offVal = row[offpeakField];
+      if (typeof offVal === "number") {
+        return { field: String(offpeakField), perMtok: offVal };
+      }
+    }
+    const peakVal = row[peakField];
+    if (typeof peakVal !== "number") {
+      throw new UsageError(`${file}: rate row ${rowId} declares no ${String(peakField)}`);
+    }
+    return { field: String(peakField), perMtok: peakVal };
+  };
+
+  const ratesUsed = {} as Record<UsageClassName, PricedRateInfo>;
+  const classes = {} as Record<UsageClassName, PricedClassInfo>;
+
+  const priceStandardClass = (
+    name: "input" | "cache-read" | "output",
+    peakField: keyof ModelRate,
+    offpeakField?: keyof ModelRate,
+  ): void => {
+    const entry = report.classes[name];
+    if (!entry.reported || entry.value === null) {
+      ratesUsed[name] = { per_mtok: null, field: null, provenance, inferred: false };
+      classes[name] = { tokens: null, cost: null, note: "not reported" };
+      return;
+    }
+    if (entry.value === 0) {
+      // Zero tokens cost zero at any rate: do not resolve a rate a row may not carry,
+      // and do not print a rate that played no part in the number.
+      ratesUsed[name] = { per_mtok: null, field: null, provenance, inferred: false };
+      classes[name] = { tokens: 0, cost: 0, note: "0 tokens, rate not required" };
+      return;
+    }
+    const picked = pickField(peakField, offpeakField);
+    ratesUsed[name] = {
+      per_mtok: picked.perMtok,
+      field: picked.field,
+      provenance,
+      inferred: inferredSet.has(picked.field),
+    };
+    classes[name] = {
+      tokens: entry.value,
+      cost: (entry.value * picked.perMtok) / 1_000_000,
+    };
+  };
+
+  priceStandardClass("input", "input_per_mtok", "offpeak_input_per_mtok");
+  priceStandardClass("cache-read", "cache_read_per_mtok", "offpeak_cache_read_per_mtok");
+  priceStandardClass("output", "output_per_mtok", "offpeak_output_per_mtok");
+
+  // Attribution prices a broken segment even when this call's cache-read class is zero, so the
+  // two rates are resolved from the row unconditionally rather than read off the class lines.
+  const inputRate = pickField("input_per_mtok", "offpeak_input_per_mtok").perMtok;
+  const cacheReadRate = pickField("cache_read_per_mtok", "offpeak_cache_read_per_mtok").perMtok;
+
+  // cache-write: split OpenCode buckets have no per-duration rates in rates.json.
+  const writeEntry = report.classes["cache-write"];
+  if (!writeEntry.reported || writeEntry.value === null) {
+    ratesUsed["cache-write"] = { per_mtok: null, field: null, provenance, inferred: false };
+    classes["cache-write"] = { tokens: null, cost: null, note: "not reported" };
+  } else if (writeEntry.split) {
+    const s5m = writeEntry.split.cache_write_5m?.value ?? 0;
+    const s1h = writeEntry.split.cache_write_1h?.value ?? 0;
+    if (s5m > 0) {
+      throw new UsageError(
+        `${file}: cache_write_5m is ${s5m} tokens but the rate table declares no 5m write rate for ${rowId} — refusing rather than picking a duration`,
+      );
+    }
+    if (s1h > 0) {
+      throw new UsageError(
+        `${file}: cache_write_1h is ${s1h} tokens but the rate table declares no 1h write rate for ${rowId} — refusing rather than picking a duration`,
+      );
+    }
+    ratesUsed["cache-write"] = { per_mtok: null, field: null, provenance, inferred: false };
+    classes["cache-write"] = {
+      tokens: 0,
+      cost: 0,
+      note: "0 tokens, rate not required",
+    };
+  } else if (writeEntry.value === 0) {
+    ratesUsed["cache-write"] = { per_mtok: null, field: null, provenance, inferred: false };
+    classes["cache-write"] = {
+      tokens: 0,
+      cost: 0,
+      note: "0 tokens, rate not required",
+    };
+  } else {
+    // Anthropic reports one cache-creation bucket and the payload carries no TTL:
+    // a 5-minute write bills at one rate and a 1-hour write at another, so a single
+    // duration-less bucket cannot be priced without picking one. Refuse instead.
+    throw new UsageError(
+      `${file}: cache-write is ${writeEntry.value} tokens but the payload reports no TTL (usage.cache_creation_input_tokens carries no duration) — refusing rather than picking a duration for ${rowId}`,
+    );
+  }
+
+  // reasoning: derive additivity from total_tokens instead of assuming.
+  const reasonEntry = report.classes.reasoning;
+  if (!reasonEntry.reported || reasonEntry.value === null) {
+    ratesUsed.reasoning = { per_mtok: null, field: null, provenance, inferred: false };
+    classes.reasoning = { tokens: null, cost: null, note: "not reported" };
+  } else if (reasonEntry.value === 0) {
+    ratesUsed.reasoning = { per_mtok: 0, field: null, provenance, inferred: false };
+    classes.reasoning = { tokens: 0, cost: 0, note: "0 tokens" };
+  } else {
+    if (meta.total_tokens === null) {
+      throw new UsageError(
+        `${file}: cannot determine whether reasoning is inside output (usage.total_tokens is missing)`,
+      );
+    }
+    const vIn = report.classes.input.value ?? 0;
+    const vRead = report.classes["cache-read"].value ?? 0;
+    const vWrite = report.classes["cache-write"].value ?? 0;
+    const vOut = report.classes.output.value ?? 0;
+    const nonReasonSum = vIn + vRead + vWrite + vOut;
+    if (meta.total_tokens === nonReasonSum) {
+      ratesUsed.reasoning = { per_mtok: 0, field: null, provenance, inferred: false };
+      classes.reasoning = {
+        tokens: reasonEntry.value,
+        cost: 0,
+        note: `reasoning is inside output (total_tokens ${meta.total_tokens} == ${vIn} + ${vRead} + ${vWrite} + ${vOut}); priced at zero, not double-billed`,
+      };
+    } else if (meta.total_tokens === nonReasonSum + reasonEntry.value) {
+      throw new UsageError(
+        `${file}: reasoning  ${reasonEntry.value}  -  unpriced (total_tokens ${meta.total_tokens} == ${vIn} + ${vRead} + ${vWrite} + ${vOut} + ${reasonEntry.value} is additive and rate row ${rowId} declares no reasoning rate)`,
+      );
+    } else {
+      throw new UsageError(
+        `${file}: cannot determine whether reasoning is inside output (total_tokens ${meta.total_tokens} matches neither ${nonReasonSum} nor ${nonReasonSum + reasonEntry.value})`,
+      );
+    }
+  }
+
+  let totalUsd = 0;
+  const arithmeticTerms: string[] = [];
+  for (const name of USAGE_CLASSES) {
+    const c = classes[name];
+    const r = ratesUsed[name];
+    if (c.cost !== null) totalUsd += c.cost;
+    if (c.tokens !== null && c.tokens > 0 && r.per_mtok !== null && r.per_mtok > 0) {
+      arithmeticTerms.push(`${c.tokens}×${r.per_mtok}/1e6`);
+    }
+  }
+  const arithmetic = arithmeticTerms.length > 0 ? arithmeticTerms.join(" + ") : "0";
+
+  let peakTotalUsd: number | undefined;
+  let peakArithmetic: string | undefined;
+  if (basis === "off-peak") {
+    const peakTerms: string[] = [];
+    let peakSum = 0;
+    const addPeak = (tokens: number | null, peakField: keyof ModelRate): void => {
+      const rateVal = row[peakField];
+      if (tokens !== null && typeof rateVal === "number") {
+        peakSum += (tokens * rateVal) / 1_000_000;
+        if (tokens > 0 && rateVal > 0) {
+          peakTerms.push(`${tokens}×${rateVal}/1e6`);
+        }
+      }
+    };
+    addPeak(classes.input.tokens, "input_per_mtok");
+    addPeak(classes["cache-read"].tokens, "cache_read_per_mtok");
+    if (classes["cache-write"].tokens !== null && classes["cache-write"].tokens > 0) {
+      addPeak(classes["cache-write"].tokens, "cache_write_per_mtok");
+    }
+    addPeak(classes.output.tokens, "output_per_mtok");
+    peakTotalUsd = peakSum;
+    peakArithmetic = peakTerms.length > 0 ? peakTerms.join(" + ") : "0";
+  }
+
+  const reproduceParts = [
+    "cacheproof",
+    "usage",
+    file,
+    "--price",
+    "--provider",
+    options.provider,
+    "--model",
+    requestedModel,
+  ];
+  if (options.ratesFile) reproduceParts.push("--rates", options.ratesFile);
+
+  const sourceUrl = options.table.sources?.[options.provider] ?? null;
+
+  const pricing: UsagePricingBlock = {
+    provider: options.provider,
+    model: requestedModel,
+    rate_row: rowId,
+    basis,
+    basis_reason: basisReason,
+    row_provenance: provenance,
+    as_of: options.table.as_of,
+    source_url: sourceUrl,
+    rates_used: ratesUsed,
+    classes,
+    input_rate_per_mtok: inputRate,
+    cache_read_rate_per_mtok: cacheReadRate,
+    total_usd: totalUsd,
+    arithmetic,
+    ...(peakTotalUsd !== undefined ? { peak_total_usd: peakTotalUsd, peak_arithmetic: peakArithmetic } : {}),
+    ...(meta.list_cost !== null
+      ? {
+          provider_list_cost: meta.list_cost,
+          delta:
+            Math.abs(totalUsd - meta.list_cost) < 1e-12
+              ? 0
+              : Number(Math.abs(totalUsd - meta.list_cost).toPrecision(6)),
+        }
+      : {}),
+    reproduce: reproduceParts.join(" "),
+    attribution: [],
+  };
+
+  return {
+    report,
+    created: meta.created,
+    prompt_tokens: meta.prompt_tokens,
+    total_tokens: meta.total_tokens,
+    pricing,
+  };
+}
+
+export function priceUsageFiles(files: string[], options: PriceUsageOptions): PricedUsageReport[] {
+  const priced = files.map((file) => priceSingleUsage(file, options));
+
+  if (priced.length >= 2) {
+    for (const item of priced) {
+      if (item.created === null) {
+        throw new UsageError(`${item.report.file}: cannot order payloads without created`);
+      }
+    }
+    priced.sort((a, b) => (a.created as number) - (b.created as number));
+  }
+
+  for (let i = 0; i < priced.length; i += 1) {
+    const cur = priced[i]!;
+    if (i === 0) {
+      cur.pricing.attribution = [
+        {
+          status: "no-prior",
+          detail: "no prior payload in this invocation — nothing to attribute",
+        },
+      ];
+      continue;
+    }
+
+    const prev = priced[i - 1]!;
+    const priorPrompt = prev.prompt_tokens;
+    const reused = cur.report.classes["cache-read"].value;
+    const curInput = cur.report.classes.input.value;
+
+    if (priorPrompt === null) {
+      cur.pricing.attribution = [
+        {
+          status: "unavailable",
+          prior_file: prev.report.file,
+          prior_prompt: null,
+          reused_from_cache: reused,
+          detail: "prior payload did not report usage.prompt_tokens",
+        },
+      ];
+      continue;
+    }
+
+    if (reused === null || curInput === null) {
+      cur.pricing.attribution = [
+        {
+          status: "unavailable",
+          prior_file: prev.report.file,
+          prior_prompt: priorPrompt,
+          reused_from_cache: reused,
+          detail: "current payload did not report both input and cache-read",
+        },
+      ];
+      continue;
+    }
+
+    if (reused >= priorPrompt) {
+      cur.pricing.attribution = [
+        {
+          status: "fully-reused",
+          prior_file: prev.report.file,
+          prior_prompt: priorPrompt,
+          reused_from_cache: reused,
+          detail: "prior prefix fully reused — no segment broke",
+        },
+      ];
+      continue;
+    }
+
+    const end = Math.min(priorPrompt, reused + curInput);
+    const brokenTokens = Math.max(0, end - reused);
+    const missRate = cur.pricing.input_rate_per_mtok;
+    const hitRate = cur.pricing.cache_read_rate_per_mtok;
+
+    const costAtMiss = (brokenTokens * missRate) / 1_000_000;
+    const costIfCached = (brokenTokens * hitRate) / 1_000_000;
+    const excess = (brokenTokens * (missRate - hitRate)) / 1_000_000;
+    cur.pricing.attribution = [
+      {
+        status: "miss",
+        prior_file: prev.report.file,
+        prior_prompt: priorPrompt,
+        reused_from_cache: reused,
+        broken_segment: { start: reused, end, tokens: brokenTokens },
+        miss_rate_per_mtok: missRate,
+        hit_rate_per_mtok: hitRate,
+        cost_at_miss_rate_usd: costAtMiss,
+        cost_if_cached_usd: costIfCached,
+        excess_usd: excess,
+        segment_identity: SEGMENT_IDENTITY_NOTE,
+      },
+    ];
+  }
+
+  return priced;
+}
+
+export function renderPricedUsageHuman(item: PricedUsageReport, showAttribution: boolean): string {
+  const { report, pricing } = item;
+  const lines: string[] = [
+    `file     ${report.file}`,
+    `model    ${pricing.model} -> ${pricing.rate_row}`,
+    `provider ${pricing.provider} (--provider)`,
+    `shape    ${report.shape}`,
+    "",
+    "  class        tokens   rate        cost         source",
+  ];
+
+  for (const name of USAGE_CLASSES) {
+    const rawEntry = report.classes[name];
+    const c = pricing.classes[name];
+    const r = pricing.rates_used[name];
+    const label = name.padEnd(12);
+    const tokStr = (c.tokens !== null ? String(c.tokens) : "-").padEnd(8);
+    const rateStr = (
+      r.per_mtok !== null
+        ? r.per_mtok === 0
+          ? "0"
+          : `${r.per_mtok}/Mtok`
+        : "-"
+    ).padEnd(11);
+    const costStr = (c.cost !== null ? formatMoney9(c.cost) : "-").padEnd(12);
+
+    let sourceCol: string;
+    if (!rawEntry.reported) {
+      sourceCol = "not reported";
+    } else if (name === "cache-write" && rawEntry.split) {
+      const s5m = rawEntry.split.cache_write_5m;
+      const s1h = rawEntry.split.cache_write_1h;
+      const v5m = s5m && s5m.reported && s5m.value !== null ? String(s5m.value) : "-";
+      const v1h = s1h && s1h.reported && s1h.value !== null ? String(s1h.value) : "-";
+      sourceCol = `usage.opencode.tokens.cache_write_5m (${v5m}) + usage.opencode.tokens.cache_write_1h (${v1h}) — ${c.note}`;
+    } else if (c.note) {
+      sourceCol = `${rawEntry.source_path} — ${c.note}`;
+    } else {
+      const provTag = `${r.field}, ${r.provenance ?? "unverified"}${r.inferred ? ", INFERRED" : ""}`;
+      sourceCol = `${rawEntry.source_path} [${provTag}]`;
+    }
+
+    lines.push(`  ${label} ${tokStr} ${rateStr} ${costStr} ${sourceCol}`);
+  }
+
+  lines.push("");
+  lines.push(`total (${pricing.basis}) ${formatMoney9(pricing.total_usd)} USD`);
+  lines.push(`  = ${pricing.arithmetic}`);
+  if (pricing.peak_total_usd !== undefined && pricing.peak_arithmetic !== undefined) {
+    lines.push(`peak total ${formatMoney9(pricing.peak_total_usd)} USD (the table's headline rates)`);
+    lines.push(`  = ${pricing.peak_arithmetic}`);
+  }
+  if (pricing.provider_list_cost !== undefined && pricing.delta !== undefined) {
+    lines.push(
+      `provider list_cost ${pricing.provider_list_cost} (measured, usage.opencode.list_cost) — delta ${formatDelta(pricing.delta)}`,
+    );
+  }
+  const basisLine =
+    item.created === null
+      ? `basis  ${pricing.basis} (${pricing.basis_reason})`
+      : `basis  ${pricing.basis}: ${pricing.basis_reason}`;
+  lines.push(basisLine);
+  lines.push(
+    `row    ${pricing.rate_row} — provenance ${pricing.row_provenance ?? "unverified"} — as_of ${pricing.as_of}${pricing.source_url ? ` — ${pricing.source_url}` : ""}`,
+  );
+  lines.push(`reproduce  ${pricing.reproduce}`);
+
+  if (showAttribution) {
+    for (const attr of pricing.attribution) {
+      lines.push("");
+      if (attr.status === "no-prior") {
+        lines.push(`attribution: ${attr.detail}`);
+      } else if (attr.status === "fully-reused") {
+        lines.push(
+          `attribution (vs ${attr.prior_file}): prior prompt ${attr.prior_prompt}, reused from cache ${attr.reused_from_cache} — ${attr.detail}`,
+        );
+      } else if (attr.status === "unavailable") {
+        lines.push(`attribution (vs ${attr.prior_file}): ${attr.detail}`);
+      } else if (attr.broken_segment) {
+        const wholeNote =
+          attr.reused_from_cache === 0 && attr.broken_segment.tokens === attr.prior_prompt
+            ? ` — whole ${attr.prior_prompt}-token prior prefix broke`
+            : "";
+        lines.push(`attribution (vs ${attr.prior_file}):`);
+        lines.push(`  prior prompt       ${attr.prior_prompt}`);
+        lines.push(`  reused from cache  ${attr.reused_from_cache}`);
+        lines.push(
+          `  broken segment     [${attr.broken_segment.start}, ${attr.broken_segment.end}) (${attr.broken_segment.tokens} tokens${wholeNote})`,
+        );
+        lines.push(
+          `  cost at miss rate  ${formatMoney9(attr.cost_at_miss_rate_usd!)} USD (${attr.broken_segment.tokens}×${attr.miss_rate_per_mtok}/1e6)`,
+        );
+        lines.push(
+          `  cost if cached     ${formatMoney9(attr.cost_if_cached_usd!)} USD (${attr.broken_segment.tokens}×${attr.hit_rate_per_mtok}/1e6)`,
+        );
+        lines.push(
+          `  excess (the miss)  ${formatMoney9(attr.excess_usd!)} USD (${attr.broken_segment.tokens}×(${attr.miss_rate_per_mtok}-${attr.hit_rate_per_mtok})/1e6)`,
+        );
+        lines.push(`  segment identity   ${attr.segment_identity}`);
+      }
+    }
+  }
+
   lines.push("");
   lines.push("raw usage:");
   lines.push(JSON.stringify(report.usage, null, 2));
