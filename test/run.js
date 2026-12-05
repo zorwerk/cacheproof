@@ -5,7 +5,10 @@
  * The rule this file enforces: every rule is proven twice — a hostile fixture that
  * must fire and a clean fixture that must stay quiet — and the byte offset is
  * proven against an implementation that is not the one under test
- * (test/fixtures/derive_offsets.py, Python, its own canonicaliser).
+ * (test/fixtures/derive_offsets.py, Python, its own canonicaliser). That Python
+ * side restates the same four prompt-region keys as src/ingest.ts, so the offset
+ * check proves serialisation only; the region's key list is proven load-bearing
+ * separately, in "prompt region definition".
  *
  * Run: npm test    (after npm run build)
  */
@@ -121,9 +124,12 @@ for (const name of cases) {
   check(`${name}: rule ${String(expected.rule)}`, rule === expected.rule, `got ${String(rule)}`);
 
   // Cross-implementation agreement on the offset: expected.offset was produced by
-  // derive_offsets.py, not by the TypeScript canonicaliser under test.
+  // derive_offsets.py, not by the TypeScript canonicaliser under test. Both sides
+  // restate the same four prompt-region keys by design, so this proves the two
+  // SERIALISERS agree — not that the region definition is right. The key list is
+  // falsified separately by "prompt region definition" below.
   check(
-    `${name}: offset matches the independent Python derivation (${String(expected.offset)})`,
+    `${name}: offset matches the Python derivation (${String(expected.offset)})`,
     result.json.offset === expected.offset,
     `got ${String(result.json.offset)}`,
   );
@@ -136,6 +142,48 @@ for (const name of cases) {
     `${name}: canonical byte count B (${expected.canonical_bytes_b})`,
     result.json.requests.b.canonical_bytes === expected.canonical_bytes_b,
     `got ${result.json.requests.b.canonical_bytes}`,
+  );
+}
+
+// ------------------------------- prompt region definition (0.3.3 — Iris F1)
+// The fixture offsets above are checked against derive_offsets.py, but both
+// implementations restate the same four prompt-region keys — so a region that
+// drops or adds a key agrees with Python by construction. These checks are the
+// independent statement of what the region IS: each key must be load-bearing, so
+// removing it from PROMPT_KEYS (or from promptRegion's loop) stops the canonical
+// byte count from changing and fails here by name. Mutating the region is the
+// test; the fixtures grade its serialisation, never its definition.
+section("prompt region definition (0.3.3 — Iris F1)");
+{
+  const { promptRegion } = require(path.join(ROOT, "dist", "ingest"));
+  const { stableStringify } = require(path.join(ROOT, "dist", "canonical"));
+  // Restated here on purpose: if this list were imported from the module under
+  // test, the check would agree with a wrong region by construction.
+  const REQUIRED_KEYS = ["model", "tools", "system", "messages"];
+  const payload = {
+    model: "claude-3-5-sonnet",
+    tools: [{ name: "lookup", input_schema: { type: "object" } }],
+    system: "You are a careful assistant.",
+    messages: [{ role: "user", content: "why is my cache cold?" }],
+    // Response-side siblings a real log carries beside the request; not prompt bytes.
+    usage: { input_tokens: 900, cache_read_input_tokens: 640 },
+    max_tokens: 512,
+  };
+  const regionBytes = (value) => stableStringify(promptRegion(value)).bytes.length;
+  const full = regionBytes(payload);
+  for (const key of REQUIRED_KEYS) {
+    const without = { ...payload };
+    delete without[key];
+    check(
+      `region hashes ${key} (dropping it must change the canonical byte count)`,
+      regionBytes(without) !== full,
+      `${key} dropped from the payload: still ${full} bytes — the region ignores ${key}`,
+    );
+  }
+  check(
+    "region excludes response-side siblings (usage, max_tokens)",
+    regionBytes({ ...payload, usage: { input_tokens: 1 }, max_tokens: 1 }) === full,
+    "a non-prompt key changed the canonical byte count",
   );
 }
 
