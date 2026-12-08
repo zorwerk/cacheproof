@@ -112,6 +112,38 @@ Nothing is sent anywhere. The tool reads two local files and prints.
 Every rule is proven twice in this repository: a hostile fixture that must fire, and a clean fixture
 that must stay quiet. A rule that cannot fail is not a rule.
 
+### Verdicts `check` prints
+
+| Verdict | When it fires | Exit |
+|---|---|---|
+| `CLEAN` | the cached prefix is intact and nothing inside it was rewritten: an identical request, appended turns only, or — with a declared breakpoint — a change after the breakpoint | 0 |
+| `CHANGED AFTER CACHED REGION` | the cached prefix is intact, and **any** changed path sits inside the final message — an in-place edit, or an edit followed by one appended turn | 0 |
+| `BROKEN PREFIX` | the cached prefix itself changed (with the rule that named it) | 1, when the miss multiple is over `--max-miss-multiple`; otherwise 0 |
+| `PROVIDER-REPORTED MISS` | the prompt bytes are identical and the provider's own `usage` says the cache read fell | 1, always |
+
+`CHANGED AFTER CACHED REGION` is neither a miss nor a `CLEAN`. Every shared byte above the divergence
+still hits, so the run passes — but the request rewrote prompt bytes the provider had already cached,
+and `CLEAN` would report that as nothing to see. So the verdict names the byte instead:
+
+```
+cached prefix  A 341 B · B 380 B · shared 269 B (70.8%)
+first divergence: byte 269 of the canonical serialisation
+verdict: CHANGED AFTER CACHED REGION — the cached prefix is intact; the request differs at byte 269 inside the final message (not a cache miss)
+```
+
+What it is **not**: it is not `CLEAN` (`CLEAN` means the shared prefix is intact, not that it covers the
+whole prompt — appended turns leave the prompt longer than the shared figure and still read `CLEAN`); it
+is not `BROKEN PREFIX` (a change inside the cached prefix reads `BROKEN PREFIX`, which exits 1 unless the
+miss multiple is within `--max-miss-multiple`, as the table above says); and append-only growth still
+reads `CLEAN`, because a growing chat is the healthy shape and a warning there would fire on every
+call. It fires on **any** changed path inside the final message, so editing the last question and then
+continuing the conversation is still named — `0.3.4` printed `CLEAN` for that shape, `0.3.5` fixed it.
+The verdict needs an implicit prefix, so on a request with a declared breakpoint a post-breakpoint edit
+is not named this way.
+
+Under `--json` the same run carries `"clean": true`, `classification.rule: null`,
+`classification.in_cached_region: false` and `classification.changed_after_cached_region: true`.
+
 ## Usage
 
 ```bash
@@ -428,7 +460,7 @@ Pin the source instead when you want bytes that cannot move with a dist-tag:
 
 | Code | Meaning |
 |---|---|
-| `0` | clean — the cached prefix is intact (or the miss multiple is within your threshold) |
+| `0` | clean — the cached prefix is intact (or the miss multiple is within your threshold). `CHANGED AFTER CACHED REGION` is here too: a change inside the final message is named, not failed |
 | `1` | broken cached prefix, over the threshold |
 | `2` | cannot decide — unreadable input, a payload that is not a request, or no breakpoint declared |
 
