@@ -48,6 +48,7 @@ cost per request as measured (prefix broken): $0.00056  (prefix ~181 tok of ~225
   with a live prefix it would be $0.00011 — 5.30x less
   prefill cost at 18420 calls: $10.36 vs $1.95 (burning $8.41)
   output tokens are not included — a captured request carries no completion, so any output figure would rest on an assumption we did not measure
+write rate: 5m — 2.5 USD/Mtok (no cache_control.ttl on the cached blocks, so the 5m default is assumed)
 
 note: token counts are estimated as canonical bytes / 4; cacheproof ships no tokeniser
 gate: --max-miss-multiple 1.00 → exit 1
@@ -55,6 +56,24 @@ gate: --max-miss-multiple 1.00 → exit 1
 
 That transcript is the real output of the command above, run against the two files in
 [`samples/`](./samples) — copy it and check it yourself.
+
+## Cache lifetime: a 1h write is not a 5m write
+
+Anthropic bills a cache **write** by the lifetime of the entry it creates — 1.25× input for the
+5-minute default, 2× input for a 1-hour entry — so the number in `cacheproof`'s miss line depends
+on a field the capture declares, not on the provider's name. `check` and `diff` read
+`cache_control.ttl` off request B (the request a miss rewrites) and price the write leg to match:
+
+- `ttl: "1h"` on a row that carries `cache_write_1h_per_mtok` → that rate, and the report says which
+  block declared it: `write rate: 1h — 4 USD/Mtok (cache_control.ttl "1h" declared at system[0])`.
+- **No `ttl` declared** → the 5-minute rate, stated as an assumption rather than a reading:
+  `write rate: 5m — 2.5 USD/Mtok (no cache_control.ttl on the cached blocks, so the 5m default is assumed)`.
+- `ttl: "1h"` on a row with no 1h column → **exit 2**, naming the missing field and the block. Falling
+  back to the 5m rate is the understatement that field exists to prevent, so it is refused, not assumed.
+- An unknown lifetime (`"2h"`) or two lifetimes across breakpoints → **exit 2**: one write leg is one
+  number at one rate, and picking a rate for it would be a guess printed as a price.
+
+The hit leg is untouched — a cache read bills at the read rate whatever the entry's lifetime.
 
 ## Install
 
@@ -494,10 +513,13 @@ class of bug survives in the first place.
   number, which is why each output says which one it printed.
 - **A `usage --price --calls` bill repeats one capture.** It multiplies that capture's priced total;
   it does not model a workload whose prompts, cache-read share or output length vary call to call.
-- **Rates carry fields the code does not use yet** — 12h and 1h cache-write rates, and DeepSeek's
-  off-peak figures. They are recorded because the vendor publishes them and a table that drops what it
-  cannot price is a table you cannot audit later. `test/run.js` fails if a rate field is read by
-  nothing **and** has no stated reason, so a new unread field cannot appear in silence.
+- **Rates carry one field the code does not price yet** — OpenAI's 12h cache-write column. It is
+  recorded because the vendor publishes it and a table that drops what it cannot price is a table you
+  cannot audit later. Anthropic's 1h column is no longer in that set: it prices the write leg whenever
+  a capture declares `cache_control.ttl: "1h"` (above). `test/run.js` fails if a rate field is read by
+  nothing **and** has no stated reason, and now scans only what the code *uses* — a field declared in
+  an `interface` and never read is unread, which is exactly how the 1h rate sat unused while the guard
+  stayed green.
 - **Token counts are estimated** as canonical bytes / 4. `cacheproof` ships no tokeniser, because a
   tokeniser per provider is a dependency tree per provider. The *arithmetic* is exact and
   unit-tested; the absolute token count is labelled `~` everywhere on purpose.

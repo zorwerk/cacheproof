@@ -1092,6 +1092,208 @@ section("the money fields agree with each other");
     "input is what the other two are relative to");
 }
 
+section("a 1h cache write is priced at the 1h rate (a 5m one is unchanged)");
+
+{
+  // The defect this section exists for: `cache_write_1h_per_mtok` was declared in
+  // the rate table and in the type, and read by nothing — so a capture that asked
+  // Anthropic for a 1-hour cache entry was priced at the 5-minute rate, ~6% low on
+  // the write leg, with no line in the report saying so. The fix reads the TTL the
+  // capture declares, refuses by name when the row cannot honour it, and prints the
+  // rate it used. Each of those three is a claim, so each gets a check, and the
+  // 5m capture is the CONTROL: its figure is the one that must not move.
+  const fs = require("fs");
+  const os = require("os");
+  const TTL_FIXTURES = path.join(ROOT, "test", "ttl-fixtures");
+  const pairArgs = (name) => [
+    "check",
+    path.join(TTL_FIXTURES, name, "a.json"),
+    path.join(TTL_FIXTURES, name, "b.json"),
+    "--model",
+    "claude-sonnet-5-5",
+  ];
+  // claude-sonnet-5-5 in rates/rates.json: input 2.0, 5m write 2.5, 1h write 4.0.
+  const ROW_5M = 2.5;
+  const ROW_1H = 4.0;
+  const ROW_READ = 0.1;
+  const ROW_INPUT = 2.0;
+
+  const control = runJson(pairArgs("ttl-write-5m__clean"));
+  const longTtl = runJson(pairArgs("ttl-write-1h__hostile"));
+
+  check("the 5m control capture is clean and exits 0", control.code === 0, `exit ${control.code} ${control.stderr.trim()}`);
+  check("the 1h capture is clean and exits 0", longTtl.code === 0, `exit ${longTtl.code} ${longTtl.stderr.trim()}`);
+
+  const controlPrice = control.json && control.json.price;
+  const longPrice = longTtl.json && longTtl.json.price;
+
+  // 1. The default is stated as a default, not quoted as a declaration.
+  check("a capture that declares no TTL prices the write at cache_write_per_mtok",
+    controlPrice && controlPrice.write && controlPrice.write.rate_field === "cache_write_per_mtok",
+    controlPrice ? JSON.stringify(controlPrice.write) : "absent");
+  check("and says so: ttl_source=default, no block quoted as the source",
+    controlPrice && controlPrice.write && controlPrice.write.ttl === "5m" &&
+      controlPrice.write.ttl_source === "default" && controlPrice.write.declared_at === null,
+    controlPrice ? JSON.stringify(controlPrice.write) : "absent");
+  check(`the control's miss figure is total tokens x the 5m rate (${ROW_5M}/Mtok)`,
+    controlPrice && near(controlPrice.miss_cost_usd, (controlPrice.total_tokens * ROW_5M) / 1e6, 1e-12),
+    controlPrice ? `${controlPrice.miss_cost_usd} vs ${(controlPrice.total_tokens * ROW_5M) / 1e6}` : "absent");
+
+  // 2. The declared 1h TTL selects the 1h rate, and names the block it came from.
+  check("a capture that declares cache_control.ttl \"1h\" prices the write at cache_write_1h_per_mtok",
+    longPrice && longPrice.write && longPrice.write.rate_field === "cache_write_1h_per_mtok" &&
+      longPrice.write.rate_per_mtok === ROW_1H,
+    longPrice ? JSON.stringify(longPrice.write) : "absent");
+  check("and says which block declared it",
+    longPrice && longPrice.write && longPrice.write.ttl_source === "declared" &&
+      longPrice.write.ttl === "1h" && longPrice.write.declared_at === "system[0]",
+    longPrice ? JSON.stringify(longPrice.write) : "absent");
+  check(`the 1h miss figure is total tokens x the 1h rate (${ROW_1H}/Mtok)`,
+    longPrice && near(longPrice.miss_cost_usd, (longPrice.total_tokens * ROW_1H) / 1e6, 1e-12),
+    longPrice ? `${longPrice.miss_cost_usd} vs ${(longPrice.total_tokens * ROW_1H) / 1e6}` : "absent");
+
+  // 3. THE PAIR: same capture, one declaration apart. The 1h rewrite costs more.
+  check("the same capture at 1h prices HIGHER than at 5m",
+    controlPrice && longPrice && longPrice.miss_cost_usd > controlPrice.miss_cost_usd,
+    controlPrice && longPrice ? `${longPrice.miss_cost_usd} vs ${controlPrice.miss_cost_usd}` : "absent");
+  check("the 1h write is the recorded multiplier over the 5m one, not a rounding difference",
+    controlPrice && longPrice &&
+      near(longPrice.miss_cost_usd / controlPrice.miss_cost_usd,
+        (ROW_1H / ROW_5M) * (longPrice.total_tokens / controlPrice.total_tokens), 1e-9),
+    controlPrice && longPrice ? `${longPrice.miss_cost_usd / controlPrice.miss_cost_usd}` : "absent");
+  // The TTL governs the WRITE leg only: a hit bills the cached prefix at the read
+  // rate, so its arithmetic must be untouched by the declaration.
+  check("the hit leg ignores the TTL — prefix at the read rate, tail at input",
+    longPrice && near(longPrice.hit_cost_usd,
+      (longPrice.prefix_tokens * ROW_READ + longPrice.tail_tokens * ROW_INPUT) / 1e6, 1e-12),
+    longPrice ? `${longPrice.hit_cost_usd}` : "absent");
+
+  // 4. The report line names the rate and its source. Reading the TTL and pricing it
+  // correctly while printing nothing would leave the next reader inferring it again.
+  // (The runs above carried --json, so the human report gets its own two runs.)
+  const longText = run(pairArgs("ttl-write-1h__hostile"));
+  const controlText = run(pairArgs("ttl-write-5m__clean"));
+  check("the 1h report names the 1h rate and the block that declared it",
+    /write rate: 1h — 4 USD\/Mtok \(cache_control\.ttl "1h" declared at system\[0\]\)/.test(longText.stdout),
+    longText.stdout.split("\n").find((line) => line.startsWith("write rate:")) || "no write-rate line");
+  check("the 5m report names the 5m rate as an ASSUMPTION",
+    /write rate: 5m — 2\.5 USD\/Mtok \(no cache_control\.ttl on the cached blocks, so the 5m default is assumed\)/
+      .test(controlText.stdout),
+    controlText.stdout.split("\n").find((line) => line.startsWith("write rate:")) || "no write-rate line");
+
+  // 5. Refusal, by name (exit 2). A row that cannot price a 1h write must not fall
+  // back to the 5m rate: that fallback IS the defect, so it is now the loud path.
+  const noColumn = run(["check",
+    path.join(TTL_FIXTURES, "ttl-write-1h__hostile", "a.json"),
+    path.join(TTL_FIXTURES, "ttl-write-1h__hostile", "b.json"),
+    "--model", "claude-3-5-sonnet"]);
+  check("a 1h capture on a row with no 1h column exits 2", noColumn.code === 2,
+    `exit ${noColumn.code}`);
+  check("the refusal names the missing field, the row and the declaring block",
+    /cache_write_1h_per_mtok/.test(noColumn.stderr) && /claude-3-5-sonnet/.test(noColumn.stderr) &&
+      /system\[0\]/.test(noColumn.stderr),
+    noColumn.stderr.trim().slice(0, 200));
+  check("and prints no price for the request it refused", !/cost per request/.test(noColumn.stdout),
+    noColumn.stdout.slice(0, 120));
+
+  // 6. The two shapes the reader must not silently resolve: an unknown lifetime and
+  // two lifetimes in one request. Both are exit 2 with the reason on stderr.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-ttl-"));
+  const writeTmp = (name, value) => {
+    const file = path.join(tmp, name);
+    fs.writeFileSync(file, JSON.stringify(value));
+    return file;
+  };
+  const base = {
+    model: "claude-sonnet-5-5",
+    system: [{ type: "text", text: "HOUSE RULES (stable).", cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: "why is my cache cold?" }],
+  };
+  const withTtl = (ttl) => JSON.parse(JSON.stringify(base, (key, value) =>
+    (key === "cache_control" ? { type: "ephemeral", ttl } : value)));
+  const unknownTtl = writeTmp("unknown-ttl.json", withTtl("2h"));
+  const unknown = run(["check", unknownTtl, unknownTtl, "--model", "claude-sonnet-5-5"]);
+  check("an unknown cache_control.ttl is refused, not rounded to a known rate", unknown.code === 2,
+    `exit ${unknown.code}`);
+  check("the unknown-lifetime refusal quotes the value it could not price",
+    /"2h"/.test(unknown.stderr) && /"5m" and "1h"/.test(unknown.stderr), unknown.stderr.trim().slice(0, 200));
+
+  const mixed = JSON.parse(JSON.stringify(base));
+  mixed.system[0].cache_control = { type: "ephemeral", ttl: "1h" };
+  mixed.messages = [{
+    role: "user",
+    content: [{ type: "text", text: "why is my cache cold?", cache_control: { type: "ephemeral" } }],
+  }];
+  const mixedFile = writeTmp("mixed-ttl.json", mixed);
+  const mixedRun = run(["check", mixedFile, mixedFile, "--model", "claude-sonnet-5-5"]);
+  check("mixed cache_control.ttl across breakpoints is refused, not resolved", mixedRun.code === 2,
+    `exit ${mixedRun.code}`);
+  check("the mixed-lifetime refusal names both lifetimes and both blocks",
+    /mixed cache_control\.ttl/.test(mixedRun.stderr) && /system\[0\]/.test(mixedRun.stderr) &&
+      /messages\[0\]\.content\[0\]/.test(mixedRun.stderr), mixedRun.stderr.trim().slice(0, 240));
+
+  // 7. A rate row whose 1h column contradicts its own multiplier is a broken table,
+  // and the contradiction is refused rather than billed from one half of it.
+  const table = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+  table.providers.anthropic.models["claude-sonnet-5-5"].cache_write_1h_per_mtok = 5.0;
+  const brokenTable = writeTmp("broken-1h-table.json", table);
+  const inconsistent = run(["check",
+    path.join(TTL_FIXTURES, "ttl-write-1h__hostile", "a.json"),
+    path.join(TTL_FIXTURES, "ttl-write-1h__hostile", "b.json"),
+    "--model", "claude-sonnet-5-5", "--rates", brokenTable]);
+  check("a 1h rate that contradicts cache_write_1h_multiplier is refused", inconsistent.code === 2,
+    `exit ${inconsistent.code}`);
+  check("the inconsistency refusal shows the arithmetic it compared",
+    /cache_write_1h_per_mtok 5/.test(inconsistent.stderr) &&
+      /input_per_mtok 2 x cache_write_1h_multiplier 2/.test(inconsistent.stderr),
+    inconsistent.stderr.trim().slice(0, 220));
+  fs.rmSync(tmp, { recursive: true, force: true });
+
+  // 8. Negative controls: an implicit provider prices no write leg at all (so there
+  // is no rate to name), and `price` — which reads no capture — says its TTL is an
+  // assumption instead of quietly inheriting the 5m default.
+  const implicit = runJson(["check",
+    path.join(FIXTURES, "r2-tool-order__clean", "a.json"),
+    path.join(FIXTURES, "r2-tool-order__clean", "b.json"),
+    "--provider", "openai"]);
+  check("an implicit provider reports no write leg (write: null), not a defaulted one",
+    implicit.json && implicit.json.price && implicit.json.price.write === null,
+    implicit.json ? JSON.stringify(implicit.json.price.write) : "absent");
+  check("and prints no write-rate line for a leg it never priced",
+    !/write rate:/.test(implicit.stdout), implicit.stdout.split("\n").find((l) => l.startsWith("write rate:")) || "none");
+  const priced = run(["price", "--provider", "anthropic", "--model", "claude-sonnet-5-5",
+    "--tokens-prefix", "640", "--tokens-total", "695"]);
+  check("price states that its write rate is an assumption it cannot read",
+    /write rate: 5m — 2\.5 USD\/Mtok \(no captured request, so no cache_control\.ttl to read/.test(priced.stdout),
+    priced.stdout.split("\n").find((line) => line.startsWith("write rate:")) || "no write-rate line");
+  check("price --json carries the same write block as check",
+    (() => {
+      const doc = JSON.parse(run(["price", "--provider", "anthropic", "--model", "claude-sonnet-5-5",
+        "--tokens-prefix", "640", "--tokens-total", "695", "--json"]).stdout);
+      return doc.write && Object.keys(doc.write).sort().join(",") ===
+        ["declared_at", "rate_field", "rate_per_mtok", "ttl", "ttl_source"].sort().join(",");
+    })(), "write block missing or shaped differently from check's");
+
+  // 9. The table's own claim, checked on every row that makes it: a 1h write is the
+  // recorded multiplier over input. Read at the point of use in src/price.ts, and
+  // pinned here so a hand-edited rate cannot make the two disagree in silence.
+  // (Fresh read: check 7 above deliberately corrupted its own copy of the table.)
+  const published = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+  const rows = [];
+  for (const [vendor, provider] of Object.entries(published.providers)) {
+    for (const [model, row] of Object.entries(provider.models)) {
+      if (row.cache_write_1h_per_mtok === undefined) continue;
+      if (row.cache_write_1h_multiplier === undefined) continue;
+      const implied = row.input_per_mtok * row.cache_write_1h_multiplier;
+      if (Math.abs(row.cache_write_1h_per_mtok - implied) > 1e-9) {
+        rows.push(`${vendor}|${model}|${row.cache_write_1h_per_mtok} != ${row.input_per_mtok} x ${row.cache_write_1h_multiplier}`);
+      }
+    }
+  }
+  check("every row's cache_write_1h_per_mtok equals input x cache_write_1h_multiplier",
+    rows.length === 0, rows.slice(0, 4).join(" | "));
+}
+
 section("rate provenance is a rule the data can fail");
 
 {
@@ -1384,11 +1586,35 @@ section("rate fields that nothing reads");
   };
   walk(path.join(ROOT, "src"));
   const code = sources.join("\n");
-  const unread = [...fields].filter((f) => !new RegExp(`\\b${f}\\b`).test(code)).sort();
+  // A field named ONLY in an `interface` is not read: the declaration is the shape
+  // a value must have, not a place a value is used. Counting it as readership is how
+  // `cache_write_1h_per_mtok` shipped declared in ModelRate and read by nothing,
+  // with this guard green — so interface bodies are removed before the scan. A field
+  // that survives only in its declaration therefore fails as unread, which is the
+  // truth the guard was written to tell.
+  const withoutInterfaces = (text) => {
+    const kept = [];
+    let inBody = false;
+    for (const line of text.split("\n")) {
+      if (!inBody && /^\s*(?:export\s+)?interface\s+[A-Za-z_$][\w$]*/.test(line)) {
+        // A one-line interface declares a field and closes on the same line; only
+        // the multi-line shape (the one this repo uses for rate rows) opens a body.
+        if (!/\}\s*;?\s*$/.test(line)) inBody = true;
+        continue;
+      }
+      if (inBody) {
+        if (/^\}/.test(line)) inBody = false;
+        continue;
+      }
+      kept.push(line);
+    }
+    return kept.join("\n");
+  };
+  const readership = withoutInterfaces(code);
+  const unread = [...fields].filter((f) => !new RegExp(`\\b${f}\\b`).test(readership)).sort();
 
   const DECLARED_UNREAD = {
     cache_write_12h_per_mtok: "recorded because the vendor publishes it; no TTL variant is modelled yet",
-    cache_write_1h_multiplier: "recorded on Anthropic rows alongside cache_write_1h_per_mtok; not used for pricing",
   };
 
   const undeclared = unread.filter((f) => !DECLARED_UNREAD[f]);

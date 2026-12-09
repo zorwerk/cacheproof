@@ -20,6 +20,14 @@ export type Provider = "anthropic" | "openai" | "deepseek";
 export const PROVIDERS: Provider[] = ["anthropic", "openai", "deepseek"];
 
 /**
+ * The cache lifetime a capture declares on a breakpoint. Anthropic bills a write
+ * by duration — a 5-minute write at one rate and a 1-hour write at another — so a
+ * pricer that does not read this cannot price a write at all, only at a guess.
+ */
+export type CacheTtl = "5m" | "1h";
+export const CACHE_TTLS: CacheTtl[] = ["5m", "1h"];
+
+/**
  * The prompt region: the only part of a captured line a provider hashes into its
  * cache key. Real logs carry response-side siblings beside the request (`usage`,
  * `id`, `created`) and generation parameters (`max_tokens`); none of them are
@@ -86,6 +94,10 @@ export interface Ingested {
   cachedBytes: number;
   /** Each cached block's canonical text, in wire order — lets two requests be compared block by block. */
   cachedBlockTexts: string[];
+  /** TTL the capture declares on its breakpoints; absent when none is declared (5m default). */
+  cacheTtl?: CacheTtl;
+  /** Block whose `cache_control.ttl` supplied `cacheTtl`, e.g. `system[0]`. */
+  cacheTtlPath?: string;
   /** Path of the block carrying the breakpoint, when the provider is explicit. */
   breakpointPath?: string;
 }
@@ -157,6 +169,63 @@ function wireBlocks(raw: { [key: string]: Json }): WireBlock[] {
   return blocks;
 }
 
+/**
+ * The cache lifetime a capture declares, read off the blocks that carry a
+ * `cache_control` breakpoint — the only blocks a provider writes with a duration.
+ * A breakpoint that carries `cache_control` but no `ttl` IS the provider's
+ * 5-minute default for the purpose of asking "do these agree?", but it never
+ * spelled the lifetime out, so it is not returned as one: the caller prints an
+ * assumption instead of quoting a declaration the capture did not make.
+ *
+ * Two answers are refused by name rather than resolved, because resolving either
+ * would print a guess as a price:
+ *  - a duration this pricer does not know (`"2h"`, `3600`), and
+ *  - mixed durations across breakpoints — the write leg is one number at one rate,
+ *    so picking a duration for it would be exactly the defect this reads for.
+ */
+function declaredTtl(blocks: WireBlock[], label: string): { ttl: CacheTtl; path: string } | null {
+  const found = new Map<CacheTtl, string[]>();
+  const note = (ttl: CacheTtl, path: string): void => {
+    found.set(ttl, [...(found.get(ttl) ?? []), path]);
+  };
+  // A breakpoint that omits `ttl` means "the provider's default", which is 5m —
+  // but it did not SAY 5m, and the report must not print a declaration the capture
+  // never made. Only a block that literally carries `ttl` can be quoted back.
+  let spelled: { ttl: CacheTtl; path: string } | null = null;
+  for (const block of blocks) {
+    if (!block.declaresBreakpoint || !isRecord(block.value)) continue;
+    const control = block.value.cache_control;
+    const raw = isRecord(control) ? control.ttl : undefined;
+    if (raw === undefined) {
+      note("5m", block.path);
+      continue;
+    }
+    if (typeof raw !== "string" || !CACHE_TTLS.includes(raw as CacheTtl)) {
+      throw new IngestError(
+        `${label}: ${block.path}.cache_control.ttl is ${JSON.stringify(raw)} — this pricer knows ` +
+          `${CACHE_TTLS.map((ttl) => `"${ttl}"`).join(" and ")} only, and pricing an unknown lifetime at a ` +
+          `known rate would be a guess printed as a price`,
+      );
+    }
+    if (spelled === null) spelled = { ttl: raw as CacheTtl, path: block.path };
+    note(raw as CacheTtl, block.path);
+  }
+  if (found.size === 0) return null;
+  if (found.size > 1) {
+    const described = [...found.entries()]
+      .map(([ttl, paths]) => `${ttl} at ${paths.join(", ")}`)
+      .join(" and ");
+    throw new IngestError(
+      `${label}: the cached blocks declare mixed cache_control.ttl (${described}) — a cache write is ` +
+        `priced as one leg at one rate, so a request with two lifetimes cannot be priced as one number`,
+    );
+  }
+  // Every breakpoint agrees. If none of them spelled the lifetime out, the default
+  // applies and no block gets quoted: null says "nothing was declared", which the
+  // report prints as an assumption rather than as a reading.
+  return spelled;
+}
+
 export function ingest(raw: Json, provider: Provider, label: string): Ingested {
   const prompt = assertRequestShape(raw, label);
   const canonical = stableStringify(prompt);
@@ -180,6 +249,10 @@ export function ingest(raw: Json, provider: Provider, label: string): Ingested {
     const cachedPaths = cachedBlocks.map((block) => block.path);
     const cachedBlockTexts = cachedBlocks.map((block) => stableStringify(block.value).text);
     const cachedBytes = cachedBlockTexts.reduce((total, text) => total + Buffer.byteLength(text, "utf8"), 0);
+    // Only the blocks up to the LAST breakpoint are written by this request, so
+    // only those can declare the lifetime this request is billed for. A `ttl` on a
+    // block past the final breakpoint prices nothing and is not read.
+    const ttl = declaredTtl(cachedBlocks, label);
     return {
       raw,
       prompt,
@@ -188,6 +261,7 @@ export function ingest(raw: Json, provider: Provider, label: string): Ingested {
       cachedPaths,
       cachedBytes,
       cachedBlockTexts,
+      ...(ttl ? { cacheTtl: ttl.ttl, cacheTtlPath: ttl.path } : {}),
       breakpointPath: cachedBlocks[cachedBlocks.length - 1]?.path,
     };
   }

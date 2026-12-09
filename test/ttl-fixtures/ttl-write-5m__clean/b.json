@@ -1,0 +1,59 @@
+{
+  "model": "claude-sonnet-5-5",
+  "max_tokens": 1024,
+  "tools": [
+    {
+      "name": "lookup_invoice",
+      "description": "Read one invoice by id.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    }
+  ],
+  "system": [
+    {
+      "type": "text",
+      "text": "HOUSE RULES (stable, never edit):\n1. Answer with the smallest correct diff.\n2. Cite the artifact, not your memory of it.\n3. If a check cannot decide, say so instead of guessing.\n",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Why did invoice 8841 come out 2 cents short?"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Half-even rounding on the tax leg."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Show me the line."
+        }
+      ]
+    }
+  ]
+}

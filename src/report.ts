@@ -1,6 +1,6 @@
 import { Change } from "./diff";
 import { Classification, RULE_DESCRIPTIONS } from "./classify";
-import { Price, RateTable, formatMultiple, formatUsd } from "./price";
+import { Price, RateTable, WritePricing, formatMultiple, formatUsd } from "./price";
 import { Provider } from "./ingest";
 
 /**
@@ -42,6 +42,22 @@ export function prefillLine(calls: number, hitCost: number, missCost: number): s
     `  prefill cost at ${calls} calls: ${formatUsd(hitCost * calls)} with the cache vs ` +
     `${formatUsd(missCost * calls)} without`
   );
+}
+
+/**
+ * Which cache-write rate the miss figure used, and why that one. The rate is an
+ * input the capture either declares or does not: printing the choice turns the
+ * assumption into a statement the reader can disagree with. `whenDefault` is the
+ * caller's own sentence for WHY no TTL was read — a capture that declares none and
+ * a subcommand that never reads a capture are different silences, not one.
+ */
+export function writeBasisLine(write: WritePricing | null, whenDefault: string): string | null {
+  if (!write) return null;
+  const why =
+    write.ttl_source === "declared"
+      ? `cache_control.ttl "${write.ttl}" declared at ${write.declared_at}`
+      : whenDefault;
+  return `write rate: ${write.ttl} — ${write.rate_per_mtok} USD/Mtok (${why})`;
 }
 
 export interface ReportContext {
@@ -210,6 +226,14 @@ export function renderHuman(ctx: ReportContext): string {
       lines.push(OMIT_LINE);
     }
   }
+  // The write rate is a decision, not a detail: a 1h cache entry and a 5m one are
+  // billed at different rates, and which one was used has to be readable from the
+  // report rather than inferred from the provider's name.
+  const writeLine = writeBasisLine(
+    p.write,
+    "no cache_control.ttl on the cached blocks, so the 5m default is assumed",
+  );
+  if (writeLine) lines.push(writeLine);
   lines.push("");
 
   for (const note of ctx.notes) lines.push(`note: ${note}`);
@@ -256,6 +280,9 @@ export function renderJson(ctx: ReportContext): string {
         miss_cost_usd: ctx.price.missCost,
         hit_cost_usd: ctx.price.hitCost,
         miss_multiple: Number.isFinite(ctx.price.multiple) ? ctx.price.multiple : null,
+        // Which write rate the miss figure used. `null` means no write leg was
+        // priced at all (implicit provider), never "we forgot to say".
+        write: ctx.price.write,
         token_estimate: "canonical_bytes/4 — cacheproof ships no tokeniser",
       },
       calls: ctx.calls,
