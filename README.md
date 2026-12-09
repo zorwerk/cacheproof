@@ -48,6 +48,7 @@ cost per request as measured (prefix broken): $0.00056  (prefix ~181 tok of ~225
   with a live prefix it would be $0.00011 — 5.30x less
   prefill cost at 18420 calls: $10.36 vs $1.95 (burning $8.41)
   output tokens are not included — a captured request carries no completion, so any output figure would rest on an assumption we did not measure
+  no bill: neither capture carries a usage completion count (usage.completion_tokens), and output tokens are not estimated from bytes
 write rate: 5m — 2.5 USD/Mtok (no cache_control.ttl on the cached blocks, so the 5m default is assumed)
 
 note: token counts are estimated as canonical bytes / 4; cacheproof ships no tokeniser
@@ -74,6 +75,27 @@ on a field the capture declares, not on the provider's name. `check` and `diff` 
   number at one rate, and picking a rate for it would be a guess printed as a price.
 
 The hit leg is untouched — a cache read bills at the read rate whatever the entry's lifetime.
+
+## Time-of-day rates: one basis per report
+
+DeepSeek halves its rates outside 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, and it decides
+that from the call's own timestamp. `check`, `diff` and `usage --price` therefore all read
+`created` and price **every** leg from the same column — prefill, cache write and the whole-call
+`bill at N calls` output leg — because a report that mixed peak and off-peak inside one number
+could not be read or checked against the other command.
+
+Which basis was used is printed, in words you can check against the capture:
+
+- `basis  off-peak: created 1796385600 = Fri 2026-12-04 12:00:00 UTC, outside 01:00-04:00 / 06:00-10:00 UTC Mon-Fri`
+- `basis  peak: created … inside 01:00-04:00 / 06:00-10:00 …` — the call was inside the window.
+- `basis  peak (no created timestamp in the payload)` — nothing timed the call, so the figure is
+  peak. An Anthropic row publishes no off-peak columns at all, so those reports carry no basis line.
+- `price --tokens-*` reads no capture: always peak, and the line says so.
+
+`--json` always carries `basis: { basis, reason, from_created }` on `check`/`diff`, and a `basis`
+block on `price`, whether or not the human report prints it. A `created` that is not non-negative
+epoch seconds is **exit 2** instead of being parsed into a guess, and a rate row that could only
+honour off-peak for some of its legs is refused rather than half-billed.
 
 ## Install
 

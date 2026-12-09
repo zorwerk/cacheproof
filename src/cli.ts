@@ -34,7 +34,7 @@ import {
   ingest,
   isInCachedRegion,
 } from "./ingest";
-import { PriceInput, RateError, computePrice, loadRates, resolveRate } from "./price";
+import { PriceInput, RateError, computePrice, loadRates, rateOnBasis, resolveRate } from "./price";
 import {
   BillScope,
   OMIT_LINE,
@@ -53,6 +53,7 @@ import {
   renderPricedUsageHuman,
   renderUsageHuman,
 } from "./usage";
+import { RateBasis, hasOffpeakRates, selectRateBasis } from "./basis";
 import { createGatewayServer } from "./gateway/proxy";
 
 import { VERSION } from "./version";
@@ -390,12 +391,19 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
   const declaredTtl = b.cacheTtl
     ? { ttl: b.cacheTtl, path: b.cacheTtlPath ?? "request B" }
     : undefined;
+  // The rate BASIS is B's for the same reason: B is the call this run prices, and a
+  // vendor that publishes time-of-day rates bills by the call's own timestamp. It is
+  // decided ONCE here and handed to every leg below — prefill, write, and the bill's
+  // output leg — because a figure that mixed columns inside one report could not be
+  // read or checked against `usage --price`.
+  const { basis, reason: basisReason } = selectRateBasis(b.created, resolved.rate);
   const price = computePrice(
     priceInput,
     resolved.rate,
     cacheMode,
     declaredTtl,
     `rate row ${options.provider}/${resolved.model}`,
+    basis,
   );
 
   const broken = classification.inCachedRegion;
@@ -424,14 +432,18 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
 
   // A whole-call bill needs three pieces of evidence, and a missing one is said
   // out loud rather than filled in: BOTH captures' own completion counts, and a
-  // rate the row actually carries. `computePrice` prices the prefill legs from the
-  // peak columns, so the output leg is `output_per_mtok` — the same basis as the
-  // figure it sits beside, never a second basis inside one number.
+  // rate the row actually carries. `computePrice` priced the prefill legs on the
+  // run's ONE basis, so the output leg is picked on that same basis — a bill that
+  // mixed columns inside one figure would be worse than either column.
   let bill: BillScope | null = null;
   let billWithheld: string | null = null;
   if (options.calls > 1) {
     const rateLabel = `rate row ${options.provider}/${resolved.model}`;
-    const outputRate = resolved.rate.output_per_mtok;
+    const outputPeak = resolved.rate.output_per_mtok;
+    const outputPick =
+      typeof outputPeak === "number" && Number.isFinite(outputPeak)
+        ? rateOnBasis(resolved.rate, "output_per_mtok", basis, rateLabel)
+        : null;
     if (providerReportedMiss) {
       billWithheld =
         "the provider reported the miss, so the prefill legs here are not priced from these bytes — " +
@@ -444,14 +456,23 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
       billWithheld =
         `only capture ${a.completion ? "A" : "B"} reports a usage completion count, so billing one ` +
         "capture's output as both would be an assumption";
-    } else if (typeof outputRate !== "number" || !Number.isFinite(outputRate)) {
+    } else if (outputPick === null) {
       billWithheld =
         `${rateLabel} declares no output_per_mtok, so the ${b.completion.tokens} reported completion ` +
         "tok/call have no rate to bill at";
     } else {
       // B is the request this run prices, so its completion is the one extrapolated;
       // when A disagrees that is a finding, not a number to average.
-      bill = billScope(options.calls, price.hitCost, price.missCost, b.completion.tokens, b.completion.path, outputRate);
+      bill = billScope(
+        options.calls,
+        price.hitCost,
+        price.missCost,
+        b.completion.tokens,
+        b.completion.path,
+        outputPick.per_mtok,
+        outputPick.field,
+        basis,
+      );
       if (a.completion.tokens !== b.completion.tokens) {
         notes.push(
           `response A reported ${a.completion.tokens} completion tok and B ${b.completion.tokens}; ` +
@@ -480,6 +501,10 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
     changes,
     changedAfterCachedRegionOffset,
     price,
+    basis,
+    basisReason,
+    basisFromCreated: b.created,
+    basisPrinted: b.created !== null || hasOffpeakRates(resolved.rate),
     maxMissMultiple: options.maxMissMultiple,
     calls: options.calls,
     bill,
@@ -677,6 +702,9 @@ function main(argv: string[]): number {
         resolved.provider.cache_mode,
         undefined,
         `rate row ${provider}/${resolved.model}`,
+        // No capture, so no `created`: a calculation is always peak, and the report
+        // says so rather than letting a reader assume a time-of-day discount.
+        "peak",
       );
       const bothNamed = typeof providerFlag === "string" && typeof modelFlag === "string";
       const reproduceParts = [
@@ -714,6 +742,9 @@ function main(argv: string[]): number {
               // no cache_control, so the TTL here is always the 5m default and the
               // document says so rather than leaving it to be inferred from the bill.
               write: price.write,
+              // No capture, so no `created`: this command prices the peak column and
+              // says so, rather than leaving a reader to infer a basis from the row.
+              basis: { basis: "peak" as RateBasis, reason: "no captured request — --tokens-* carries no created timestamp" },
               invocation,
               calls,
               // Same scoped block `check` emits, from the same builder: this
@@ -743,6 +774,10 @@ function main(argv: string[]): number {
             `miss ${price.missCost.toFixed(8)} USD · hit ${price.hitCost.toFixed(8)} USD` +
             (bothNamed ? ` · ${price.multiple.toFixed(4)}x\n` : `\nmultiple  ${withheldReason}\n`) +
             (writeLine ? `${writeLine}\n` : "") +
+            // Same line `check` prints, from the same vocabulary: the basis was peak
+            // because this command read no capture, and that is a statement a reader
+            // can act on (run `check` on the captured pair to see the real window).
+            `basis  peak (no captured request — --tokens-* carries no created timestamp)\n` +
             // --calls is documented on this command, so it must actually print
             // something: a flag that is advertised and then silent is the same
             // defect as a gate that fails to gate.

@@ -1161,6 +1161,201 @@ section("check --calls prices the output leg the capture reported");
   }
 }
 
+section("the rate basis is decided once per run, from request B's created");
+
+{
+  // The defect this section exists for: `check`/`diff` priced EVERY leg from the peak
+  // columns (computePrice read input/cache_read/cache_write and nothing else), while
+  // `usage --price` read the capture's `created` and switched the whole bill to the
+  // `offpeak_*` columns. One captured exchange was 2x cheaper in one command than the
+  // other, and the `bill at N calls` line made the two numbers sit side by side.
+  //
+  // The fix decides the basis ONCE (request B's `created`), hands it to every leg —
+  // prefill, write, and the bill's output leg — prints it in `usage`'s own words, and
+  // refuses a row that would bill a write at peak under an off-peak figure.
+  const fs = require("fs");
+  const os = require("os");
+  const BILL = path.join(ROOT, "test", "bill-fixtures");
+  const RATES = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+  const row = RATES.providers.deepseek.models["deepseek-flash"];
+  const OFF_A = path.join(BILL, "offpeak-a.json");
+  const OFF_B = path.join(BILL, "offpeak-b.json");
+  const controlA = path.join(BILL, "a.json");
+  const controlB = path.join(BILL, "b.json");
+  const created = JSON.parse(fs.readFileSync(OFF_B, "utf8")).created;
+  const pairArgs = (a, b) => ["check", a, b, "--provider", "deepseek", "--model", "deepseek-flash", "--calls", "1000"];
+
+  const offDoc = runJson(pairArgs(OFF_A, OFF_B)).json;
+  const offHuman = run(pairArgs(OFF_A, OFF_B)).stdout;
+  // The CONTROL: the same bytes with no `created`. Same token counts, so every figure
+  // there is this section's peak reference — and it is the shape every existing
+  // transcript has, which is why those transcripts did not move.
+  const controlDoc = runJson(pairArgs(controlA, controlB)).json;
+  const controlHuman = run(pairArgs(controlA, controlB)).stdout;
+
+  check("a capture created outside the peak window prices off-peak",
+    Boolean(offDoc && offDoc.basis) && offDoc.basis.basis === "off-peak",
+    offDoc && offDoc.basis ? offDoc.basis.basis : "no basis block");
+  check("the basis names the timestamp and where it was read",
+    Boolean(offDoc && offDoc.basis) &&
+      offDoc.basis.from_created === created &&
+      /outside 01:00-04:00 \/ 06:00-10:00 UTC Mon-Fri/.test(offDoc.basis.reason),
+    offDoc && offDoc.basis ? JSON.stringify(offDoc.basis) : "no basis block");
+  check("the human report prints the basis in usage's own words",
+    new RegExp(`^basis  off-peak: created ${created} = .* outside 01:00-04:00 / 06:00-10:00 UTC Mon-Fri$`, "m").test(offHuman),
+    offHuman.split("\n").find((line) => line.startsWith("basis")) || "no basis line");
+
+  // The arithmetic, not the label: each prefill leg must be that leg's off-peak
+  // column, which on this row is exactly half the peak figure for the same bytes.
+  const offPrefix = offDoc && offDoc.price ? offDoc.price.prefix_tokens : NaN;
+  const offTail = offDoc && offDoc.price ? offDoc.price.tail_tokens : NaN;
+  const expectedHit = (offPrefix * row.offpeak_cache_read_per_mtok + offTail * row.offpeak_input_per_mtok) / 1e6;
+  const expectedMiss = (offDoc && offDoc.price ? offDoc.price.total_tokens : NaN) * row.offpeak_input_per_mtok / 1e6;
+  check("the hit leg is billed at offpeak_cache_read_per_mtok (and the tail at offpeak_input)",
+    Boolean(offDoc && offDoc.price && offDoc.price.hit_cost_usd !== undefined) &&
+      Math.abs(offDoc.price.hit_cost_usd - expectedHit) < 1e-15,
+    offDoc && offDoc.price ? `${offDoc.price.hit_cost_usd} vs ${expectedHit}` : "no price block");
+  check("the miss leg is billed at offpeak_input_per_mtok",
+    Boolean(offDoc && offDoc.price) && Math.abs(offDoc.price.miss_cost_usd - expectedMiss) < 1e-15,
+    offDoc && offDoc.price ? `${offDoc.price.miss_cost_usd} vs ${expectedMiss}` : "no price block");
+  check("every prefill figure is exactly half the no-created control's",
+    Boolean(offDoc && offDoc.price && controlDoc && controlDoc.price) &&
+      Math.abs(offDoc.price.hit_cost_usd - controlDoc.price.hit_cost_usd / 2) < 1e-12 &&
+      Math.abs(offDoc.price.miss_cost_usd - controlDoc.price.miss_cost_usd / 2) < 1e-12,
+    offDoc && offDoc.price && controlDoc && controlDoc.price
+      ? `off-peak ${offDoc.price.hit_cost_usd}/${offDoc.price.miss_cost_usd} vs control ${controlDoc.price.hit_cost_usd}/${controlDoc.price.miss_cost_usd}`
+      : "missing price block");
+
+  // The bill must not carry a second basis: its output leg is picked from the same
+  // decision as the legs above it.
+  const offBill = offDoc && offDoc.bill ? offDoc.bill : null;
+  const capturedOutput = JSON.parse(fs.readFileSync(OFF_B, "utf8")).usage.completion_tokens;
+  check("the bill's output leg is priced on the same basis as the prefill legs",
+    Boolean(offBill) && offBill.basis === "off-peak" &&
+      offBill.output_rate_field === "offpeak_output_per_mtok" &&
+      offBill.output_rate_per_mtok === row.offpeak_output_per_mtok,
+    offBill ? `${offBill.basis} ${offBill.output_rate_field} ${offBill.output_rate_per_mtok}` : "no bill block");
+  check("the bill adds exactly the off-peak output cost (no peak column inside the figure)",
+    Boolean(offBill) && Boolean(offDoc && offDoc.prefill) &&
+      Math.abs((offBill.hit_cost_usd - offDoc.prefill.hit_cost_usd) / offBill.calls -
+        (capturedOutput * row.offpeak_output_per_mtok) / 1e6) < 1e-15,
+    offBill && offDoc && offDoc.prefill
+      ? String((offBill.hit_cost_usd - offDoc.prefill.hit_cost_usd) / offBill.calls)
+      : "no bill block");
+
+  // Reconcile against the command that already made this decision: the same capture,
+  // priced by `usage --price`, must agree on the output component AND on the field.
+  const usageDoc = JSON.parse(run(["usage", OFF_B, "--price", "--provider", "deepseek",
+    "--model", "deepseek-flash", "--calls", "10", "--json"]).stdout);
+  const checkDoc = runJson(["check", OFF_A, OFF_B, "--provider", "deepseek",
+    "--model", "deepseek-flash", "--calls", "10"]).json;
+  const checkPerCall = checkDoc && checkDoc.bill && checkDoc.prefill
+    ? (checkDoc.bill.hit_cost_usd - checkDoc.prefill.hit_cost_usd) / checkDoc.bill.calls
+    : NaN;
+  check("usage --price and check agree on the output component of one off-peak capture",
+    Number.isFinite(checkPerCall) && Math.abs(checkPerCall - usageDoc.pricing.classes.output.cost) < 1e-12,
+    `check ${checkPerCall} vs usage ${usageDoc.pricing.classes.output.cost}`);
+  check("and read the number off the same column",
+    Boolean(checkDoc && checkDoc.bill) &&
+      checkDoc.bill.output_rate_field === usageDoc.pricing.rates_used.output.field &&
+      checkDoc.bill.output_rate_per_mtok === usageDoc.pricing.rates_used.output.per_mtok,
+    checkDoc && checkDoc.bill
+      ? `check ${checkDoc.bill.output_rate_field} ${checkDoc.bill.output_rate_per_mtok} vs usage ${usageDoc.pricing.rates_used.output.field} ${usageDoc.pricing.rates_used.output.per_mtok}`
+      : "no bill block");
+  check("and on the basis itself",
+    Boolean(checkDoc && checkDoc.basis) && usageDoc.pricing.basis === "off-peak" && checkDoc.basis.basis === "off-peak",
+    checkDoc && checkDoc.basis ? `check ${checkDoc.basis.basis} vs usage ${usageDoc.pricing.basis}` : "no basis block");
+
+  // Third branch: a timestamp INSIDE the peak window keeps the peak columns and says
+  // which window it fell in — "peak" because of the clock, not because nothing was read.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-basis-"));
+  try {
+    const peakStamp = 1796351400; // Fri 2026-12-04 02:30:00 UTC
+    for (const [src, name] of [[OFF_A, "peak-a.json"], [OFF_B, "peak-b.json"]]) {
+      const doc = JSON.parse(fs.readFileSync(src, "utf8"));
+      doc.created = peakStamp;
+      fs.writeFileSync(path.join(tmp, name), JSON.stringify(doc));
+    }
+    const peakArgs = pairArgs(path.join(tmp, "peak-a.json"), path.join(tmp, "peak-b.json"));
+    const peakDoc = runJson(peakArgs).json;
+    const peakHuman = run(peakArgs).stdout;
+    check("a timestamp inside the peak window keeps the peak columns",
+      Boolean(peakDoc && peakDoc.basis) && peakDoc.basis.basis === "peak" &&
+        new RegExp(`created ${peakStamp} = .* inside 01:00-04:00 / 06:00-10:00`).test(peakDoc.basis.reason),
+      peakDoc && peakDoc.basis ? JSON.stringify(peakDoc.basis) : "no basis block");
+    check("and its figures are the no-created control's, to the cent",
+      Boolean(peakDoc && peakDoc.price && controlDoc && controlDoc.price) &&
+        Math.abs(peakDoc.price.hit_cost_usd - controlDoc.price.hit_cost_usd) < 1e-15 &&
+        Math.abs(peakDoc.price.miss_cost_usd - controlDoc.price.miss_cost_usd) < 1e-15,
+      peakDoc && peakDoc.price && controlDoc && controlDoc.price
+        ? `${peakDoc.price.hit_cost_usd} vs ${controlDoc.price.hit_cost_usd}`
+        : "missing price block");
+    check("the human line names the window it fell inside",
+      /^basis  peak: created .* inside 01:00-04:00 \/ 06:00-10:00 UTC Mon-Fri/m.test(peakHuman),
+      peakHuman.split("\n").find((line) => line.startsWith("basis")) || "no basis line");
+
+    // With no timestamp the line still appears on a row that CAN price both bases:
+    // silence there would read as "the basis was not considered".
+    check("with no timestamp the report says so instead of staying silent",
+      /^basis  peak \(no created timestamp in the payload\)$/m.test(controlHuman),
+      controlHuman.split("\n").find((line) => line.startsWith("basis")) || "no basis line");
+
+    // The control the README needs: an anthropic row publishes no off-peak columns, so
+    // there was no choice to announce and no transcript gained a line.
+    const anthArgs = ["check", path.join(ROOT, "test", "baseline-fixtures", "a.json"),
+      path.join(ROOT, "test", "baseline-fixtures", "b.json"), "--model", "claude-sonnet-5-5"];
+    const anthHuman = run(anthArgs).stdout;
+    const anthDoc = runJson(anthArgs).json;
+    check("a peak-only row adds no basis line to the report",
+      !/^basis  /m.test(anthHuman),
+      anthHuman.split("\n").find((line) => line.startsWith("basis")) || "no basis line (expected)");
+    check("but --json still states the basis and its reason",
+      Boolean(anthDoc && anthDoc.basis) && anthDoc.basis.basis === "peak" &&
+        anthDoc.basis.from_created === null && /no created timestamp/.test(anthDoc.basis.reason),
+      anthDoc && anthDoc.basis ? JSON.stringify(anthDoc.basis) : "no basis block");
+
+    // One run, one basis: a row that could only honour off-peak for some legs must be
+    // refused, never half-billed. cache_mode is what decides whether a write leg exists.
+    const mixed = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+    mixed.providers.deepseek.cache_mode = "explicit";
+    const mixedPath = path.join(tmp, "mixed-rates.json");
+    fs.writeFileSync(mixedPath, JSON.stringify(mixed));
+    const mixedRun = run(["check", OFF_A, OFF_B, "--provider", "deepseek", "--model", "deepseek-flash",
+      "--rates", mixedPath]);
+    check("a row that would bill a write at peak inside an off-peak figure is refused",
+      mixedRun.code === 2 && /no off-peak column/.test(mixedRun.stderr) && /one number on two bases/.test(mixedRun.stderr),
+      `exit ${mixedRun.code}: ${mixedRun.stderr.trim().slice(0, 160)}`);
+    check("and the refusal prints no report on stdout", mixedRun.stdout === "", mixedRun.stdout.slice(0, 120));
+
+    // `created` decides money, so a value that is not a timestamp is named, not parsed.
+    const badDoc = JSON.parse(fs.readFileSync(OFF_B, "utf8"));
+    badDoc.created = "2026-12-04T12:00:00Z";
+    fs.copyFileSync(OFF_A, path.join(tmp, "bad-a.json"));
+    fs.writeFileSync(path.join(tmp, "bad-b.json"), JSON.stringify(badDoc));
+    const badRun = run(["check", path.join(tmp, "bad-a.json"), path.join(tmp, "bad-b.json"),
+      "--provider", "deepseek", "--model", "deepseek-flash"]);
+    check("a created value that is not epoch seconds is refused by name",
+      badRun.code === 2 && /"created" is "2026-12-04T12:00:00Z"/.test(badRun.stderr) && /epoch/.test(badRun.stderr),
+      `exit ${badRun.code}: ${badRun.stderr.trim().slice(0, 160)}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // `price --tokens-*` reads no capture, so it can never see a `created`: its basis is
+  // peak and the report says WHY, so nobody reads its figure as a time-of-day price.
+  const priceJson = runJson(["price", "--provider", "anthropic", "--model", "claude-sonnet-5-5",
+    "--tokens-prefix", "640", "--tokens-total", "695"]).json;
+  const priceHuman = run(["price", "--provider", "anthropic", "--model", "claude-sonnet-5-5",
+    "--tokens-prefix", "640", "--tokens-total", "695"]).stdout;
+  check("price has no capture, so its basis is peak",
+    Boolean(priceJson && priceJson.basis) && priceJson.basis.basis === "peak" &&
+      /no captured request/.test(priceJson.basis.reason),
+    priceJson && priceJson.basis ? JSON.stringify(priceJson.basis) : "no basis block");
+  check("and its human report prints that line beside the rate it used",
+    /^basis  peak \(no captured request/m.test(priceHuman),
+    priceHuman.split("\n").find((line) => line.startsWith("basis")) || "no basis line");
+}
+
 section("the money fields agree with each other");
 
 {
