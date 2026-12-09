@@ -3732,6 +3732,21 @@ check(
   plantedSkip.join(" ") || "nothing went ungraded — the comparator ignores skip",
 );
 
+// The command existence guard. The table is the running CLI's command set, so a dispatch branch
+// with no row can never run: such a command reads no flags, would accept and drop every one of
+// them (the exact harm this section exists for), and would be invisible to the coverage gate above
+// because its command axis is the table itself. Both a bare unknown command and one carrying a
+// flag the table knows must be refused BY NAME as a command — the flag loop must not be what
+// answers, since an unknown command has no row for it to consult.
+for (const args of [["diagnose"], ["diagnose", "--tokens-prefix=600"]]) {
+  const refused = run(args);
+  check(
+    `a command the table does not name is refused as an unknown command: ${args.join(" ")}`,
+    refused.code === 2 && refused.stdout === "" && refused.stderr.includes('unknown command "diagnose"'),
+    `exit ${refused.code} stdout ${JSON.stringify(refused.stdout)} stderr ${JSON.stringify(refused.stderr)}`,
+  );
+}
+
 // `gateway` listens until killed, so its baseline and its "changed" cells need a timeout; a
 // refusal exits before the listen call and costs nothing.
 function runTimed(args) {

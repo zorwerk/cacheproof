@@ -619,21 +619,30 @@ function main(argv: string[]): number {
     return 0;
   }
 
+  // The table is the CLI's command set, not a description of one: a dispatch branch with no row
+  // reads no flags, so every flag handed to it would be accepted and dropped — and such a command
+  // is invisible to a sweep whose command axis is `COMMAND_FLAGS`' keys. So an unknown command is
+  // refused here, above every dispatch branch, before any flag can be dropped. `help` and `version`
+  // are in the table and are graded below.
+  if (!Object.hasOwn(COMMAND_FLAGS, parsed.command)) {
+    process.stderr.write(`cacheproof: unknown command "${parsed.command}" (see --help)\n`);
+    return 2;
+  }
+
   // Refuse, by name, any flag this command does not read — before the command prints anything.
   // A rejection is loud and a silent no-op looks like arithmetic, so the flag the caller typed is
-  // the flag the message names, together with the commands that do read it.
-  const allowedFlags = COMMAND_FLAGS[parsed.command];
-  if (allowedFlags) {
-    for (const flag of parsed.flags.keys()) {
-      if (allowedFlags.includes(flag)) continue;
-      const owners = ownersOf(flag);
-      const where = owners.length > 0 ? `only valid on ${owners.join(", ")}` : "not valid on any command";
-      const why = FLAG_REFUSAL_REASON[flag];
-      process.stderr.write(
-        `cacheproof: ${flag} is ${where}, not ${parsed.command}${why ? ` — ${why}` : ""}\n`,
-      );
-      return 2;
-    }
+  // the flag the message names, together with the commands that do read it. The guard above makes
+  // a row certain, so this loop has no unguarded path.
+  const allowedFlags: readonly string[] = COMMAND_FLAGS[parsed.command]!;
+  for (const flag of parsed.flags.keys()) {
+    if (allowedFlags.includes(flag)) continue;
+    const owners = ownersOf(flag);
+    const where = owners.length > 0 ? `only valid on ${owners.join(", ")}` : "not valid on any command";
+    const why = FLAG_REFUSAL_REASON[flag];
+    process.stderr.write(
+      `cacheproof: ${flag} is ${where}, not ${parsed.command}${why ? ` — ${why}` : ""}\n`,
+    );
+    return 2;
   }
 
   // Reached only with no flags to refuse: the two command spellings print the same documents the
@@ -917,11 +926,8 @@ function main(argv: string[]): number {
       return 0;
     }
 
-    if (parsed.command !== "check" && parsed.command !== "diff") {
-      process.stderr.write(`cacheproof: unknown command "${parsed.command}" (see --help)\n`);
-      return 2;
-    }
-
+    // No command check here any more: `main` refuses a command the table does not name before any
+    // dispatch branch can run, so reaching this point means `check` or `diff`.
     // Baselines belong to `check`: `diff` has no gate to affect, and the flag-table refusal above
     // already names --baseline/--write-baseline/--fail-on-new-miss on every other command.
     const baselineFlag = parsed.flags.get("--baseline");
