@@ -86,6 +86,66 @@ const BOOLEAN_FLAGS = new Set(["--help", "--version", "--json", "--fail-on-new-m
 // JSON. Neither is detectable downstream, so the CLI refuses to run at all (stderr + exit 2).
 const KNOWN_FLAGS = new Set<string>([...VALUE_FLAGS, ...BOOLEAN_FLAGS]);
 
+// The other half of knowing a flag: parsing it is not reading it. `check --tokens-prefix 999999`
+// used to price the same request as without the flag, `diff --model` and `price --baseline`
+// parsed and vanished, and `rules --json` printed prose — every one of them accepted, none of
+// them honoured. So a command declares the flags it reads, and anything outside that list is
+// refused by name (exit 2), exactly as an unknown option is. One table, one rule: adding a flag
+// to the parser is not enough to make it run — the command that honours it has to say so.
+const GLOBAL_FLAGS = new Set(["--help", "--version"]);
+const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  check: [
+    "--provider",
+    "--model",
+    "--rates",
+    "--max-miss-multiple",
+    "--calls",
+    "--json",
+    "--baseline",
+    "--write-baseline",
+    "--fail-on-new-miss",
+  ],
+  diff: ["--provider", "--json"],
+  price: ["--provider", "--model", "--rates", "--tokens-prefix", "--tokens-total", "--calls", "--json"],
+  usage: ["--provider", "--model", "--rates", "--price", "--calls", "--json"],
+  gateway: ["--provider", "--port", "--upstream"],
+  rules: [],
+};
+
+// Why a flag is refused, said in the terms of the command that was asked for it.
+const FLAG_REASONS: Record<string, string> = {
+  "--tokens-prefix": "price is the command that takes token counts",
+  "--tokens-total": "price is the command that takes token counts",
+  "--port": "gateway is the only command that listens",
+  "--upstream": "gateway is the only command that proxies upstream",
+  "--baseline": "a baseline records check findings",
+  "--write-baseline": "a baseline records check findings",
+  "--fail-on-new-miss": "a baseline gates check findings",
+  "--max-miss-multiple": "only check gates a miss multiple",
+  "--calls": "there is no priced figure here to extrapolate",
+  "--price": "usage is the only command that reads provider usage rows",
+  "--model": "this command prices nothing",
+  "--rates": "this command prices nothing",
+  "--provider": "this command reads no payload a provider could shape",
+  "--json": "this command has no machine-readable form",
+};
+
+/**
+ * First flag this command would accept and then ignore, or null when every one is read.
+ * An unknown command returns null: it is reported as unknown, and a flag complaint would
+ * hide the real problem.
+ */
+function refusedFlag(command: string, flags: Map<string, string | true>): string | null {
+  const allowed = COMMAND_FLAGS[command];
+  if (allowed === undefined) return null;
+  const honoured = new Set(allowed);
+  for (const name of flags.keys()) {
+    if (GLOBAL_FLAGS.has(name) || honoured.has(name)) continue;
+    return `${name} is not valid on ${command} — ${FLAG_REASONS[name] ?? "no code path on this command reads it"}`;
+  }
+  return null;
+}
+
 function parseArgs(argv: string[]): Parsed {
   const flags = new Map<string, string | true>();
   const positionals: string[] = [];
@@ -397,10 +457,12 @@ Usage
   cacheproof price --tokens-prefix N --tokens-total M --provider P --model M [options]
   cacheproof usage <response.json> [more.json ...] [--price --provider P] [--model M] [--rates F] [--json]
   cacheproof rules                               list all ${RULE_IDS.length} rule ids
+  cacheproof gateway [--port N] [--upstream URL] [--provider P]   local caching proxy
 
 Options
   --provider anthropic|openai|deepseek   default anthropic (required for usage --price)
-  --model <name>                         default: the provider's default in rates.json (refused on usage --price)
+  --model <name>                         default: the provider's default in rates.json
+                                         (on usage --price it overrides the payload's reported model)
   --rates <file>                         replace the rate table (data, not code)
   --max-miss-multiple <n>                default 1.0; exit 1 when the miss multiple exceeds it
   --calls <n>                            also show the extrapolated PREFILL cost
@@ -412,11 +474,14 @@ Options
   --baseline <file>                      compare this run against a recorded baseline
   --fail-on-new-miss                     with --baseline: exit 1 only for a finding the
                                          baseline has never seen, never for a known one
+  --port <n>                             gateway: port to listen on (default 8320)
+  --upstream <url>                       gateway: upstream base URL (default https://api.openai.com)
 
 On price, the miss/hit multiple is withheld unless both --provider and --model are given
 (the provider default is a convention, not a measurement). An unknown option is refused (exit 2)
 and named on stderr, never ignored: a misspelled key must not silently change the output, the
-price or the gate.
+price or the gate. A flag the command does not read is refused the same way — no option is
+accepted and then dropped.
 
 Exit codes
   0 clean   1 broken cached prefix over the gate   2 cannot decide (bad input / incomparable)
@@ -444,6 +509,13 @@ function main(argv: string[]): number {
   if (parsed.flags.has("--version") || parsed.command === "version") {
     process.stdout.write(`${VERSION}\n`);
     return 0;
+  }
+  // A flag this command would parse and then never read is refused here, before any work:
+  // the same refusal --price already gets on a non-usage command, applied to the whole table.
+  const refused = refusedFlag(parsed.command, parsed.flags);
+  if (refused !== null) {
+    process.stderr.write(`cacheproof: ${refused}\n`);
+    return 2;
   }
   if (parsed.command === "rules") {
     process.stdout.write(explainRules());
@@ -627,6 +699,19 @@ function main(argv: string[]): number {
           "cacheproof: --calls needs --price on usage — an unpriced usage report has no cost to extrapolate\n",
         );
         return 2;
+      }
+      // --provider/--model/--rates describe a bill. Without --price the report is read from the
+      // payload's own numbers, so naming a provider would change nothing — and a caller who
+      // passes them plainly expects a priced run. Refuse, never accept-and-ignore.
+      if (!parsed.flags.has("--price")) {
+        for (const flag of ["--provider", "--model", "--rates"]) {
+          if (parsed.flags.has(flag)) {
+            process.stderr.write(
+              `cacheproof: ${flag} needs --price on usage — an unpriced usage report is read from the payload, not priced\n`,
+            );
+            return 2;
+          }
+        }
       }
       if (parsed.flags.has("--price")) {
         if (typeof providerFlag !== "string") {
@@ -882,3 +967,6 @@ if (require.main === module) {
 }
 
 export { main };
+// Exported so the suite can grade the parser against the commands: every declared flag must be
+// read by a command that honours it, and every honoured flag must appear as a read.
+export { BOOLEAN_FLAGS, COMMAND_FLAGS, GLOBAL_FLAGS, KNOWN_FLAGS, VALUE_FLAGS };

@@ -13,6 +13,20 @@ All notable changes to `cacheproof` will be documented in this file.
   the average of two shapes is a figure about no capture.
 
 ### Fixed
+- **Every declared flag is now read by the command that accepts it, or refused by name.** Parsing a
+  flag is not reading it: across 16 declared flags × 6 commands, **51 of the 96 pairs exited 0
+  having dropped the flag** (`check --tokens-prefix`, `diff --calls`, `price --baseline`,
+  `rules --json`, `gateway --model`, ...) — the same shape as `usage --price --calls N`. Each command
+  now declares the flags it reads (`COMMAND_FLAGS` in `src/cli.ts`), and a flag outside that list is
+  exit 2 with the flag named on stderr: `--tokens-prefix is not valid on check — price is the command
+  that takes token counts`. `usage` additionally refuses `--provider`/`--model`/`--rates` without
+  `--price`, because an unpriced report is read from the payload. `--provider` stays valid on `diff`:
+  it selects the wire format (a payload with no `cache_control` breakpoint exits 2 under anthropic and
+  runs under openai). `scripts/flags-audit.js` prints the declared-vs-read table and exits 1 on a flag
+  with no read site; the suite grades the behavioural half — all 57 unhonoured command × flag pairs
+  must be refused by name.
+- **`--help` now documents `--port` and `--upstream`** (gateway's flags had no line), and drops the
+  false claim that `--model` is refused on `usage --price` — it overrides the payload's reported model.
 - **`usage` now refuses the flags it never honoured.** `--calls` (without `--price`),
   `--max-miss-multiple`, `--baseline`, `--write-baseline` and `--fail-on-new-miss` were accepted on
   `usage` and silently ignored: `usage f.json --baseline b.json` exited 0 having read nothing, and

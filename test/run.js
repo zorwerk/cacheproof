@@ -2911,7 +2911,10 @@ section("provider usage pricing");
   const priceOnCheck = run(["check", path.join(UFIX, "cap-1.json"), "--price"]);
   check(
     "--price outside usage is refused, not silently ignored",
-    priceOnCheck.code === 2 && /--price is only valid on usage/.test(priceOnCheck.stderr),
+    priceOnCheck.code === 2 &&
+      /--price is not valid on check — usage is the only command that reads provider usage rows/.test(
+        priceOnCheck.stderr,
+      ),
     priceOnCheck.stderr.trim(),
   );
 
@@ -2965,6 +2968,114 @@ check(
   String(epipe.err) === "",
   JSON.stringify(String(epipe.err).slice(0, 200)),
 );
+
+// ------------------------------------------------ declared flags vs read by a command
+section("declared vs read flags");
+// The defect this grades: `usage --price --calls N` was advertised in --help and silently
+// ignored, and eight more flags were accepted and dropped (`check --tokens-prefix`,
+// `diff --calls`, `price --baseline`, `rules --json`, ...). Parsing a flag is not reading it,
+// so the parser's flag list is graded against the per-command table of flags each command
+// reads, and every flag a command does *not* read is proven refused by name — not merely
+// absent from a list. A new flag added to the parser with no command honouring it fails here.
+{
+  const parser = require(path.join(ROOT, "dist", "cli.js"));
+  const declared = [...parser.VALUE_FLAGS, ...parser.BOOLEAN_FLAGS].sort();
+  const source = fs.readFileSync(path.join(ROOT, "src", "cli.ts"), "utf8");
+  const honoured = new Set([...parser.GLOBAL_FLAGS, ...Object.values(parser.COMMAND_FLAGS).flat()]);
+
+  const unhonoured = declared.filter((flag) => !honoured.has(flag));
+  check(
+    `${declared.length} declared flags: each is honoured by a command or globally`,
+    unhonoured.length === 0,
+    `declared in the parser, listed for no command: ${unhonoured.join(", ")}`,
+  );
+  const phantom = [...honoured].filter((flag) => !declared.includes(flag));
+  check("no command claims a flag the parser does not declare", phantom.length === 0, phantom.join(", "));
+
+  // A flag listed as honoured must appear as an actual read, so the table cannot lie.
+  const unread = [...honoured].filter(
+    (flag) => !new RegExp(`flags\\.(get|has)\\(\\s*"${flag}"`).test(source),
+  );
+  check(
+    "every honoured flag is read (`flags.get`/`flags.has`) in the CLI source",
+    unread.length === 0,
+    `honoured with no read site: ${unread.join(", ")}`,
+  );
+
+  // --help is the promise; it must not advertise a flag the parser would refuse, and the
+  // parser must not hold a flag the help never mentions (bar the conventional --help/--version).
+  const helpText = run(["--help"]).stdout;
+  const advertised = [...new Set(helpText.match(/--[a-z][a-z-]*[a-z]/g) || [])].sort();
+  const promisedButUnknown = advertised.filter((flag) => !declared.includes(flag));
+  check("--help advertises no flag the parser would refuse", promisedButUnknown.length === 0, promisedButUnknown.join(", "));
+  const hidden = declared.filter((flag) => !advertised.includes(flag) && !parser.GLOBAL_FLAGS.has(flag));
+  check("every declared flag is documented in --help", hidden.length === 0, `missing from help: ${hidden.join(", ")}`);
+
+  // Behavioural half: for every command x declared flag the command does not read, the run
+  // must refuse (exit 2) and name the flag. Anything that runs is an accept-and-ignore.
+  const probe = {
+    "--provider": "openai",
+    "--model": "claude-3-5-sonnet",
+    "--rates": path.join(ROOT, "rates", "rates.json"),
+    "--max-miss-multiple": "99",
+    "--calls": "3",
+    "--tokens-prefix": "1000",
+    "--tokens-total": "2000",
+    "--port": "8320",
+    "--upstream": "https://api.openai.com",
+    "--baseline": path.join(tmp, "never-written.json"),
+    "--write-baseline": path.join(tmp, "never-written.json"),
+    "--fail-on-new-miss": null,
+    "--price": null,
+    "--json": null,
+  };
+  const bases = {
+    check: ["check", "samples/008.json", "samples/009.json"],
+    diff: ["diff", "samples/008.json", "samples/009.json"],
+    price: ["price", "--tokens-prefix", "1000", "--tokens-total", "2000"],
+    usage: ["usage", "test/provider-usage/cap-2.json"],
+    gateway: ["gateway"],
+    rules: ["rules"],
+  };
+  let refusedPairs = 0;
+  let pairs = 0;
+  const silent = [];
+  for (const [command, base] of Object.entries(bases)) {
+    const allowed = new Set(parser.COMMAND_FLAGS[command] || []);
+    for (const flag of declared) {
+      if (allowed.has(flag) || parser.GLOBAL_FLAGS.has(flag)) continue;
+      pairs += 1;
+      const value = probe[flag];
+      const result = run([...base, value === null ? flag : `${flag}=${value}`]);
+      const named = new RegExp(`${flag} is not valid on ${command}[\\s—]`).test(result.stderr);
+      if (result.code === 2 && named) refusedPairs += 1;
+      else silent.push(`${command} ${flag} → exit ${result.code} ${result.stderr.trim().slice(0, 90)}`);
+    }
+  }
+  check(
+    `${pairs} command × flag pairs: each flag the command does not read is refused by name`,
+    silent.length === 0,
+    `${refusedPairs}/${pairs} refused; silently accepted: ${silent.join(" | ")}`,
+  );
+
+  // The one flag family that is conditional rather than per-command: pricing flags on usage.
+  for (const flag of ["--provider", "--model", "--rates"]) {
+    const value = probe[flag];
+    const result = run(["usage", "test/provider-usage/cap-2.json", `${flag}=${value}`]);
+    check(
+      `usage without --price refuses ${flag}`,
+      result.code === 2 && new RegExp(`${flag} needs --price on usage`).test(result.stderr),
+      `exit ${result.code} ${result.stderr.trim().slice(0, 90)}`,
+    );
+  }
+  // ...and honours it with --price, which is the shape --calls N was missing.
+  const priced = run(["usage", "test/provider-usage/cap-3.json", "--price", "--provider", "deepseek", "--calls", "18420"]);
+  check(
+    "usage --price --calls N prints a bill at N calls",
+    priced.code === 0 && /18,420 calls|18420 calls/.test(priced.stdout),
+    `exit ${priced.code} ${priced.stdout.slice(0, 120)}`,
+  );
+}
 
 // ----------------------------------------------------------------------------
 fs.rmSync(tmp, { recursive: true, force: true });
