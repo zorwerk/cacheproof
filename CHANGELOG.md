@@ -25,7 +25,7 @@ All notable changes to `cacheproof` will be documented in this file.
   the average of two shapes is a figure about no capture.
 
 ### Fixed
-- **`check`/`diff` price every leg on one rate basis, decided from the capture's `created`.** They
+- **`check` prices every leg on one rate basis, decided from the capture's `created`.** It
   used to read only the peak columns — `input_per_mtok`, `cache_read_per_mtok`,
   `cache_write_per_mtok` — while `usage --price` read the capture's timestamp and switched its whole
   bill to the `offpeak_*` columns, so one captured exchange outside DeepSeek's peak window was billed
