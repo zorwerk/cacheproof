@@ -91,6 +91,16 @@ function near(actual, expected, tolerance) {
   return Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance;
 }
 
+/**
+ * One line of a child's output, for a failure detail. A pin that fails because a child printed
+ * nothing has to say so in its own line: a stack trace is not a receipt, a quoted snippet is.
+ */
+function excerpt(text) {
+  const flat = String(text === undefined || text === null ? "" : text).replace(/\s+/g, " ").trim();
+  if (!flat) return "(empty)";
+  return flat.length > 160 ? `${flat.slice(0, 160)}…` : flat;
+}
+
 // ---------------------------------------------------------------- fixtures
 section("fixtures");
 const cases = fs
@@ -1024,18 +1034,32 @@ section("the extrapolated figure names its scope");
   check("price without --calls prints no extrapolation", !/prefill cost at/.test(pricePlain.stdout),
     pricePlain.stdout.split("\n").find((l) => l.includes("prefill")) || "none");
 
-  const priceJson = JSON.parse(run([...priceArgs, "--calls", "100", "--json"]).stdout);
-  check("price --json carries the prefill block", priceJson.prefill && priceJson.prefill.calls === 100,
-    priceJson.prefill ? String(priceJson.prefill.calls) : "absent");
-  check("price --json says output is not included", priceJson.prefill && priceJson.prefill.includes_output_tokens === false,
-    priceJson.prefill ? String(priceJson.prefill.includes_output_tokens) : "absent");
+  // A one-line table omission — `--calls` dropped from price's COMMAND_FLAGS row — leaves this child
+  // exiting 2 with EMPTY stdout, because the command now refuses a flag it no longer declares.
+  // Unguarded, `JSON.parse` threw and the WHOLE suite died with
+  // `SyntaxError: Unexpected end of JSON input`: exit 1, zero FAIL lines, no "N checks" total. Red,
+  // but the operator got a stack trace instead of the pin that failed. So the parse is guarded and
+  // the failure is a named check carrying what the child actually said; the pins below read
+  // `priceJson` defensively so a missing document fails them by name instead of throwing.
+  const priceJsonRun = run([...priceArgs, "--calls", "100", "--json"]);
+  let priceJson = null;
+  try { priceJson = JSON.parse(priceJsonRun.stdout); } catch { priceJson = null; }
+  check("price --calls --json prints a JSON document", priceJson !== null,
+    `exit ${priceJsonRun.code} · stdout ${excerpt(priceJsonRun.stdout)} · stderr ${excerpt(priceJsonRun.stderr)}`);
+  check("price --json carries the prefill block",
+    Boolean(priceJson && priceJson.prefill) && priceJson.prefill.calls === 100,
+    priceJson && priceJson.prefill ? String(priceJson.prefill.calls) : "no document");
+  check("price --json says output is not included",
+    Boolean(priceJson && priceJson.prefill) && priceJson.prefill.includes_output_tokens === false,
+    priceJson && priceJson.prefill ? String(priceJson.prefill.includes_output_tokens) : "no document");
   check("price and check agree on the scoped vocabulary",
-    priceJson.prefill && Object.keys(priceJson.prefill).sort().join(",") ===
+    Boolean(priceJson && priceJson.prefill) && Object.keys(priceJson.prefill).sort().join(",") ===
       ["calls", "hit_cost_usd", "includes_output_tokens", "miss_cost_usd", "scope"].sort().join(","),
-    priceJson.prefill ? Object.keys(priceJson.prefill).join(",") : "absent");
+    priceJson && priceJson.prefill ? Object.keys(priceJson.prefill).join(",") : "no document");
   check("price --json arithmetic ties the block to the per-call cost",
-    Math.abs(priceJson.prefill.hit_cost_usd - priceJson.hitCost * 100) < 1e-9,
-    `${priceJson.prefill.hit_cost_usd} vs ${priceJson.hitCost * 100}`);
+    Boolean(priceJson && priceJson.prefill && Number.isFinite(priceJson.hitCost)) &&
+      Math.abs(priceJson.prefill.hit_cost_usd - priceJson.hitCost * 100) < 1e-9,
+    priceJson && priceJson.prefill ? `${priceJson.prefill.hit_cost_usd} vs ${priceJson.hitCost * 100}` : "no document");
 }
 
 section("check --calls prices the output leg the capture reported");
@@ -3645,6 +3669,68 @@ const SWEEP_ROWS = [
   // construction; deepseek is a provider the rate table and the gateway both know.
   { name: "gateway", args: ["gateway", "--port", String(gwPort)], slow: true, probe: { "--provider": "deepseek" } },
 ];
+
+// The denominator one level up. The flag set comes from --help and the parser; the COMMAND set used
+// to come from this file's own SWEEP_ROWS literal, and the only assertion on it was a floor on the
+// total cell count (`sweptCells >= 100`). Add a ninth command with a silently dropped flag and the
+// sweep visits it zero times while every line stays green — the same defect as a refusal loop whose
+// pair set is built from the table it is grading, one level up. So the command set is read from the
+// CLI, and every command × flag cell must be graded by a row: a new command is red until it has a
+// row, and a `skip` that hides a cell is red unless the same command grades it on another row.
+const DECLARED_COMMANDS = Array.isArray(cliModule.COMMANDS) ? cliModule.COMMANDS : [];
+// Two cells cannot be graded behaviourally: the command spelling of the flag it is named after
+// prints the same document with and without it (`help --help`, `version --version`). Declared rather
+// than skipped quietly — the comparison below is an equality, so an entry that is no longer needed
+// also fails instead of silently widening the exception.
+const UNGRADED_BY_DESIGN = new Set(["help\t--help", "version\t--version"]);
+
+function ungradedCells(commands, flags, rows) {
+  const graded = new Set();
+  for (const row of rows) {
+    for (const flag of flags) {
+      if (row.only && !row.only.includes(flag)) continue;
+      if (row.skip && row.skip.includes(flag)) continue;
+      graded.add(`${row.args[0]}\t${flag}`);
+    }
+  }
+  const missing = [];
+  for (const command of commands) {
+    for (const flag of flags) {
+      if (!graded.has(`${command}\t${flag}`)) missing.push(`${command}\t${flag}`);
+    }
+  }
+  return missing;
+}
+
+check("the built CLI exports the command set its table declares", DECLARED_COMMANDS.length > 0, `${DECLARED_COMMANDS.length} commands`);
+const ungraded = ungradedCells(DECLARED_COMMANDS, helpFlags, SWEEP_ROWS);
+const unswept = ungraded.filter((cell) => !UNGRADED_BY_DESIGN.has(cell));
+const staleException = [...UNGRADED_BY_DESIGN].filter((cell) => !ungraded.includes(cell));
+check(
+  `${DECLARED_COMMANDS.length} commands × ${helpFlags.size} flags: every cell is swept by a row (except ${UNGRADED_BY_DESIGN.size} declared spellings)`,
+  unswept.length === 0 && staleException.length === 0,
+  `${unswept.length > 0 ? `no row sweeps: ${unswept.join(" ")}` : ""}${staleException.length > 0 ? ` declared ungraded but swept: ${staleException.join(" ")}` : ""}`,
+);
+// Positive controls: a comparator that cannot see a command with no row, or a skip that hides a
+// cell, is grading a set it could never fail on.
+const plantedCommand = ungradedCells([...DECLARED_COMMANDS, "planted-command"], helpFlags, SWEEP_ROWS).filter(
+  (cell) => cell.startsWith("planted-command\t"),
+);
+check(
+  "the sweep-coverage comparison fails on a planted command",
+  plantedCommand.length === helpFlags.size,
+  `${plantedCommand.length} of ${helpFlags.size} flags ungraded for the planted command`,
+);
+const plantedSkip = ungradedCells(
+  ["rules"],
+  helpFlags,
+  SWEEP_ROWS.map((row) => (row.args[0] === "rules" ? { ...row, skip: ["--json"] } : row)),
+);
+check(
+  "the sweep-coverage comparison fails on a skip that hides a cell",
+  plantedSkip.length === 1 && plantedSkip[0] === "rules\t--json",
+  plantedSkip.join(" ") || "nothing went ungraded — the comparator ignores skip",
+);
 
 // `gateway` listens until killed, so its baseline and its "changed" cells need a timeout; a
 // refusal exits before the listen call and costs nothing.

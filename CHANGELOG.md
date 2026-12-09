@@ -25,6 +25,13 @@ All notable changes to `cacheproof` will be documented in this file.
   the average of two shapes is a figure about no capture.
 
 ### Fixed
+- **The suite's `price --calls --json` pin fails as a named check, not a stack trace.** Dropping
+  `--calls` from `price`'s `COMMAND_FLAGS` row — a one-line table omission — makes that child exit 2
+  with empty stdout, and the unguarded `JSON.parse` then killed the whole run with
+  `SyntaxError: Unexpected end of JSON input`: exit 1, **zero** FAIL lines, no `N checks` total. Red,
+  but the operator got a traceback instead of the pin that broke. The parse is guarded now, a named
+  pin prints the exit code and a one-line stdout/stderr snippet, and the four pins that read the
+  document fail by name (`no document`) instead of throwing. Instrument only: no CLI output changes.
 - **`check` prices every leg on one rate basis, decided from the capture's `created`.** It
   used to read only the peak columns — `input_per_mtok`, `cache_read_per_mtok`,
   `cache_write_per_mtok` — while `usage --price` read the capture's timestamp and switched its whole
@@ -61,7 +68,12 @@ All notable changes to `cacheproof` will be documented in this file.
   no-op). Against the previous build that suite prints 66 silent cells: the 42 above plus 24 on
   `help`/`version`. The gateway row derives its ports from the test process so two suites running in
   this repo's worktrees cannot collide, and a baseline that never reaches the listening line is
-  reported as such instead of grading every cell "identical".
+  reported as such instead of grading every cell "identical". The sweep's COMMAND set is read from
+  the table's keys (`COMMANDS`), not from the test file's own row list — the row list was the one
+  denominator still grading itself, so a command added with no row would have been swept zero times
+  while every total still passed — and every command × flag cell must be graded except the two
+  `help --help` / `version --version` spellings, which print the same document either way; the
+  comparison is an equality, so an exception that is no longer needed is red too.
 - **`check`/`diff` price a 1h cache write at the 1h rate — and say which rate they used.** The
   capture declares the lifetime (`cache_control.ttl`); the pricer reads it off request B and bills
   the write leg at `cache_write_1h_per_mtok` when it is `"1h"`. Before this, `cache_write_1h_per_mtok`
