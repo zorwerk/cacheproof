@@ -2,6 +2,7 @@ import { Change } from "./diff";
 import { Classification, RULE_DESCRIPTIONS } from "./classify";
 import { Price, RateTable, WritePricing, formatMultiple, formatUsd } from "./price";
 import { Provider } from "./ingest";
+import { RateBasis } from "./basis";
 
 /**
  * Printed wherever an extrapolated figure appears. Output tokens are never
@@ -60,7 +61,10 @@ export interface BillScope {
   /** Where the count came from, e.g. `usage.completion_tokens`. */
   output_tokens_path: string;
   output_rate_per_mtok: number;
-  output_rate_field: "output_per_mtok";
+  /** The row column the output leg was billed from: `output_per_mtok` or `offpeak_output_per_mtok`. */
+  output_rate_field: string;
+  /** The basis this bill — prefill legs AND output leg — was priced on. One run, one basis. */
+  basis: RateBasis;
   includes_output_tokens: true;
   scope: string;
 }
@@ -72,6 +76,8 @@ export function billScope(
   outputTokensPerCall: number,
   outputTokensPath: string,
   outputRatePerMtok: number,
+  outputRateField: string,
+  basis: RateBasis,
 ): BillScope {
   const outputCost = (outputTokensPerCall * outputRatePerMtok) / 1_000_000;
   return {
@@ -81,11 +87,12 @@ export function billScope(
     output_tokens_per_call: outputTokensPerCall,
     output_tokens_path: outputTokensPath,
     output_rate_per_mtok: outputRatePerMtok,
-    output_rate_field: "output_per_mtok",
+    output_rate_field: outputRateField,
+    basis,
     includes_output_tokens: true,
     scope:
       "whole call — the prefill figure plus the provider-reported completion, " +
-      "priced at output_per_mtok; nothing here is estimated from bytes",
+      `priced at ${outputRateField} on the ${basis} basis; nothing here is estimated from bytes`,
   };
 }
 
@@ -171,6 +178,23 @@ export interface ReportContext {
   changedAfterCachedRegionOffset: number | null;
 
   price: Price;
+  /**
+   * Which column of the rate row every figure in this report was priced from, and
+   * the sentence that says why. Decided once per run from request B's `created`
+   * (`selectRateBasis`), then applied to the prefill legs and the whole-call bill
+   * together — a report that mixed bases could not be read.
+   */
+  basis: RateBasis;
+  basisReason: string;
+  /** B's `created`, when the capture carried one; null when nothing timed the call. */
+  basisFromCreated: number | null;
+  /**
+   * Whether the human report says the basis out loud: true when a timestamp made
+   * the choice or the row can price both bases. A peak-only row has nothing to
+   * announce, and printing "peak" on every one of them would bury the lines that
+   * matter (and rewrite transcripts that did not move).
+   */
+  basisPrinted: boolean;
   maxMissMultiple: number;
   calls: number;
   /** Whole-call bill for --calls N, when the capture reported its completion. */
@@ -310,7 +334,21 @@ export function renderHuman(ctx: ReportContext): string {
   }
   // The write rate is a decision, not a detail: a 1h cache entry and a 5m one are
   // billed at different rates, and which one was used has to be readable from the
-  // report rather than inferred from the provider's name.
+  // report rather than inferred from the provider's name. The rate BASIS is the
+  // same kind of decision, one level up: every figure above came from one column
+  // of the row, and when a timestamp chose between peak and off-peak — or when the
+  // row could have been billed either way — the report says which. A peak-only row
+  // prints nothing (there was no choice), which is also why the existing anthropic
+  // transcripts stay byte-identical; `--json` always carries `basis` with its reason.
+  if (ctx.basisPrinted) {
+    // The two forms `usage` prints, verbatim: a timestamp reads as `basis off-peak:
+    // created …`, an absence as `basis peak (no created timestamp in the payload)`.
+    lines.push(
+      ctx.basisFromCreated === null
+        ? `basis  ${ctx.basis} (${ctx.basisReason})`
+        : `basis  ${ctx.basis}: ${ctx.basisReason}`,
+    );
+  }
   const writeLine = writeBasisLine(
     p.write,
     "no cache_control.ttl on the cached blocks, so the 5m default is assumed",
@@ -366,6 +404,14 @@ export function renderJson(ctx: ReportContext): string {
         // priced at all (implicit provider), never "we forgot to say".
         write: ctx.price.write,
         token_estimate: "canonical_bytes/4 — cacheproof ships no tokeniser",
+      },
+      // Always present, even when nothing timed the call: "peak" with its reason is
+      // a statement a machine reader can check, and `from_created: null` says the
+      // question was asked and the capture had no answer.
+      basis: {
+        basis: ctx.basis,
+        reason: ctx.basisReason,
+        from_created: ctx.basisFromCreated,
       },
       calls: ctx.calls,
       prefill: prefillScope(ctx.calls, ctx.price.hitCost, ctx.price.missCost),

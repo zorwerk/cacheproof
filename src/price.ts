@@ -13,6 +13,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { CacheTtl } from "./ingest";
 import { estimateTokens } from "./canonical";
+import { RateBasis } from "./basis";
 
 export interface ModelRate {
   input_per_mtok: number;
@@ -188,6 +189,49 @@ export function estimateFromBytes(prefixBytes: number, totalBytes: number): Pric
   return { prefixTokens: estimateTokens(prefixBytes), totalTokens: estimateTokens(totalBytes) };
 }
 
+/** The off-peak column for each rate this pricer bills. DeepSeek publishes three. */
+const OFFPEAK_FIELD: Partial<Record<"input_per_mtok" | "cache_read_per_mtok" | "output_per_mtok", keyof ModelRate>> = {
+  input_per_mtok: "offpeak_input_per_mtok",
+  cache_read_per_mtok: "offpeak_cache_read_per_mtok",
+  output_per_mtok: "offpeak_output_per_mtok",
+};
+
+export interface PickedRate {
+  per_mtok: number;
+  /** The exact row field the number came from, e.g. `offpeak_output_per_mtok`. */
+  field: string;
+}
+
+/**
+ * One rate, on one basis. This is the ONLY place a pricer chooses which column a
+ * leg is billed from: choosing per leg is how one bill ended up half peak and
+ * half off-peak. A basis the row cannot honour is a REFUSAL — falling back to the
+ * peak column inside an off-peak bill would quietly re-introduce the mix.
+ */
+export function rateOnBasis(
+  rate: ModelRate,
+  field: "input_per_mtok" | "cache_read_per_mtok" | "output_per_mtok",
+  basis: RateBasis,
+  label: string,
+): PickedRate {
+  const offpeakField = OFFPEAK_FIELD[field];
+  if (basis === "off-peak" && offpeakField !== undefined) {
+    const value = rate[offpeakField];
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return { per_mtok: value, field: String(offpeakField) };
+    }
+    throw new RateError(
+      `${label} is priced at its off-peak basis but carries no ${String(offpeakField)}: ` +
+        `a bill that mixed this leg's peak column into an off-peak figure would be one number on two bases`,
+    );
+  }
+  const peakValue = rate[field];
+  if (typeof peakValue !== "number" || !Number.isFinite(peakValue)) {
+    throw new RateError(`${label} declares no ${field}, so this leg has no rate to bill at`);
+  }
+  return { per_mtok: peakValue, field: String(field) };
+}
+
 /**
  * The rate one cache write is billed at.
  *
@@ -203,7 +247,24 @@ export function estimateFromBytes(prefixBytes: number, totalBytes: number): Pric
  * A row whose 1h column contradicts its own multiplier is a broken table, and
  * pricing from half of it would carry that contradiction into the bill.
  */
-function resolveWrite(rate: ModelRate, declared: DeclaredCacheTtl | undefined, label: string): WritePricing {
+function resolveWrite(
+  rate: ModelRate,
+  declared: DeclaredCacheTtl | undefined,
+  label: string,
+  basis: RateBasis,
+): WritePricing {
+  // The write leg has no published off-peak column in this table: DeepSeek is the
+  // only vendor here with off-peak rates and its cache is implicit, so it prices
+  // no write at all. A row that switched to off-peak while billing a write would
+  // be half a bill on one basis — refuse rather than pick the peak column under an
+  // off-peak total.
+  if (basis === "off-peak") {
+    throw new RateError(
+      `${label} was priced at its off-peak basis, but a cache WRITE has no off-peak column in this ` +
+        `rate table (cache_write_per_mtok / cache_write_1h_per_mtok are peak prices): a miss leg ` +
+        `billed at peak under an off-peak figure is one number on two bases`,
+    );
+  }
   const ttl = declared?.ttl ?? "5m";
   if (ttl === "1h") {
     const oneHour = rate.cache_write_1h_per_mtok;
@@ -268,6 +329,7 @@ export function computePrice(
   cacheMode: "explicit" | "implicit",
   declared?: DeclaredCacheTtl,
   label = "the rate row",
+  basis: RateBasis = "peak",
 ): Price {
   const prefixTokens = Math.max(0, Math.round(input.prefixTokens));
   const totalTokens = Math.max(prefixTokens, Math.round(input.totalTokens));
@@ -275,15 +337,19 @@ export function computePrice(
 
   const perToken = (value: number, perMtok: number): number => (value / 1_000_000) * perMtok;
 
-  const write = cacheMode === "explicit" ? resolveWrite(rate, declared, label) : null;
+  // The basis is decided ONCE per run by the caller (from the capture's `created`)
+  // and applied to every leg here, so a price cannot be half peak and half off-peak.
+  const inputRate = rateOnBasis(rate, "input_per_mtok", basis, label);
+  const readRate = rateOnBasis(rate, "cache_read_per_mtok", basis, label);
+
+  const write = cacheMode === "explicit" ? resolveWrite(rate, declared, label, basis) : null;
 
   const missCost =
     cacheMode === "explicit"
       ? perToken(totalTokens, (write as WritePricing).rate_per_mtok)
-      : perToken(totalTokens, rate.input_per_mtok);
+      : perToken(totalTokens, inputRate.per_mtok);
 
-  const hitCost =
-    perToken(prefixTokens, rate.cache_read_per_mtok) + perToken(tailTokens, rate.input_per_mtok);
+  const hitCost = perToken(prefixTokens, readRate.per_mtok) + perToken(tailTokens, inputRate.per_mtok);
 
   const multiple = hitCost > 0 ? missCost / hitCost : Number.POSITIVE_INFINITY;
 

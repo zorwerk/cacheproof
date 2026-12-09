@@ -10,6 +10,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ModelRate, ProviderRate, RateTable, resolveRate } from "./price";
+import { RateBasis, selectRateBasis } from "./basis";
+
+export type { RateBasis } from "./basis";
 
 export class UsageError extends Error {}
 
@@ -522,8 +525,6 @@ export function renderUsageHuman(report: ParsedUsageReport): string {
 // Checkpoint 2 + 3: Priced provider usage & prefix-granular miss attribution
 // ---------------------------------------------------------------------------
 
-export type RateBasis = "off-peak" | "peak";
-
 export interface PricedRateInfo {
   per_mtok: number | null;
   field: string | null;
@@ -615,55 +616,8 @@ export interface PriceUsageOptions {
   calls?: number;
 }
 
-const UTC_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const SEGMENT_IDENTITY_NOTE =
   "not available: a usage payload reports counts, not request structure; pass the request bodies to 'cacheproof check <prev-request> <cur-request>' to name the block that broke";
-
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-function formatUtcTimestamp(epochSeconds: number): string {
-  const d = new Date(epochSeconds * 1000);
-  const day = UTC_DAYS[d.getUTCDay()] ?? "UTC";
-  return `${day} ${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())} UTC`;
-}
-
-function isPeakWindowUtc(epochSeconds: number): boolean {
-  const d = new Date(epochSeconds * 1000);
-  const dow = d.getUTCDay(); // 0=Sun .. 6=Sat
-  if (dow === 0 || dow === 6) return false;
-  const hour = d.getUTCHours();
-  return (hour >= 1 && hour < 4) || (hour >= 6 && hour < 10);
-}
-
-function selectRateBasis(
-  created: number | null,
-  row: ModelRate,
-): { basis: RateBasis; reason: string } {
-  const hasOffpeak =
-    row.offpeak_input_per_mtok !== undefined &&
-    row.offpeak_cache_read_per_mtok !== undefined &&
-    row.offpeak_output_per_mtok !== undefined;
-
-  if (created === null) {
-    return { basis: "peak", reason: "no created timestamp in the payload" };
-  }
-  const stamp = formatUtcTimestamp(created);
-  if (!hasOffpeak) {
-    return { basis: "peak", reason: `created ${created} = ${stamp}, row has no off-peak rates` };
-  }
-  if (isPeakWindowUtc(created)) {
-    return {
-      basis: "peak",
-      reason: `created ${created} = ${stamp}, inside 01:00-04:00 / 06:00-10:00 UTC Mon-Fri (Chinese public holidays are not modelled; the vendor bills them as off-peak)`,
-    };
-  }
-  return {
-    basis: "off-peak",
-    reason: `created ${created} = ${stamp}, outside 01:00-04:00 / 06:00-10:00 UTC Mon-Fri`,
-  };
-}
 
 function readPayloadMeta(file: string): {
   created: number | null;

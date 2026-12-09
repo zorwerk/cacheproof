@@ -25,6 +25,20 @@ All notable changes to `cacheproof` will be documented in this file.
   the average of two shapes is a figure about no capture.
 
 ### Fixed
+- **`check`/`diff` price every leg on one rate basis, decided from the capture's `created`.** They
+  used to read only the peak columns — `input_per_mtok`, `cache_read_per_mtok`,
+  `cache_write_per_mtok` — while `usage --price` read the capture's timestamp and switched its whole
+  bill to the `offpeak_*` columns, so one captured exchange outside DeepSeek's peak window was billed
+  at 2× by `check` and 1× by `usage`. The basis is now decided **once per run** from request B's
+  `created` and applied to every leg — prefill, cache write, and the `bill at N calls` output leg —
+  so no report can carry two bases. `computePrice` takes an explicit `basis` (default peak;
+  `price --tokens-*` reads no capture and stays peak), the report prints
+  `basis  off-peak: created …` / `basis  peak (no created timestamp in the payload)` in `usage`'s own
+  words whenever the row can price both bases, and `--json` always carries
+  `basis: { basis, reason, from_created }`. A `created` that is not non-negative epoch seconds is
+  exit 2; a row that could only honour off-peak for some of its legs (a write leg under an off-peak
+  bill) is refused rather than half-billed. Captures with no `created` — every existing transcript —
+  price exactly as before.
 - **A flag is now accepted only by the commands that read it.** The parser knew every flag and
   `--help` advertised each one once, but 41 advertised command/flag pairs (measured by the sweep
   against the previous build) dropped what they were handed and exited 0 with output byte-identical

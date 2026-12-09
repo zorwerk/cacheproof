@@ -116,6 +116,15 @@ export interface Ingested {
   usage: CacheReadUsage | null;
   /** Provider-reported completion tokens, when the line carries them; never hashed. */
   completion: CompletionUsage | null;
+  /**
+   * Response-side epoch seconds, when the captured line carries `created`.
+   *
+   * A vendor that publishes time-of-day rates bills by this stamp, so it decides
+   * which column of the rate row a figure comes from (`selectRateBasis`). It is
+   * read, never hashed: it lives outside the prompt region. `null` means the line
+   * carried none — a request body usually does not — and the caller prices peak.
+   */
+  created: number | null;
   canonical: Canonical;
   /** Dotted paths of the blocks that make up the cached prefix, in wire order. */
   cachedPaths: string[];
@@ -255,11 +264,33 @@ function declaredTtl(blocks: WireBlock[], label: string): { ttl: CacheTtl; path:
   return spelled;
 }
 
+/**
+ * The capture's own `created` stamp, when it carries one.
+ *
+ * Only a number is a timestamp: a string ("2026-12-04T12:00:00Z") would have to be
+ * parsed with assumptions about a format the capture did not promise, and guessing
+ * a basis from a guess is how a bill lands on the wrong column. So anything that is
+ * not a non-negative epoch-seconds number is refused by name.
+ */
+export function payloadCreated(raw: Json, label: string): number | null {
+  if (!isRecord(raw) || !Object.prototype.hasOwnProperty.call(raw, "created")) return null;
+  const value = raw.created;
+  if (value === undefined) return null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new IngestError(
+      `${label}: "created" is ${JSON.stringify(value)} — a timestamp must be a non-negative epoch ` +
+        `seconds number, because the rate basis (peak vs off-peak) is decided from it`,
+    );
+  }
+  return value;
+}
+
 export function ingest(raw: Json, provider: Provider, label: string): Ingested {
   const prompt = assertRequestShape(raw, label);
   const canonical = stableStringify(prompt);
   const usage = providerCacheRead(raw);
   const completion = providerCompletion(raw);
+  const created = payloadCreated(raw, label);
   const record = prompt;
 
   if (provider === "anthropic") {
@@ -288,6 +319,7 @@ export function ingest(raw: Json, provider: Provider, label: string): Ingested {
       prompt,
       usage,
       completion,
+      created,
       canonical,
       cachedPaths,
       cachedBytes,
@@ -304,6 +336,7 @@ export function ingest(raw: Json, provider: Provider, label: string): Ingested {
     prompt,
     usage,
     completion,
+    created,
     canonical,
     cachedPaths: ["tools", "system", "messages"],
     cachedBytes: canonical.bytes.length,
