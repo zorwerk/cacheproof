@@ -2776,6 +2776,122 @@ section("action entry point");
   });
   check("action: single executable path with spaces exits 0", spacedExecRun.status === 0, `exit ${spacedExecRun.status} ${spacedExecRun.stderr.trim()}`);
 
+  // 7b. The measured flake, made deterministic. When --help is larger than one pipe
+  // buffer and the flag is early, `printf … | grep -q` ALWAYS ends in printf=141
+  // (SIGPIPE: grep -q returns at its first match and closes the read end) while grep
+  // is 0 — 20 of 20 sampled runs. Under `set -o pipefail` that 141 is the pipeline's
+  // status, so the guard inverted and told a CORRECT build it was "too old to gate".
+  // Measured on the shipped 3 388-byte help text: 7 of 5000 guard executions under
+  // load, which is the 1-in-4 full-suite red this pin exists to keep from returning.
+  const bigEarlyBuild = path.join(tmp, "big-help-early-cacheproof.sh");
+  fs.writeFileSync(
+    bigEarlyBuild,
+    "#!/usr/bin/env bash\n" +
+      'if [ "$1" = "--help" ]; then\n' +
+      '  echo "  --baseline <file>   compare against a recorded baseline"\n' +
+      '  for i in $(seq 1 3000); do echo "usage line $i — filler text that pushes this document past a pipe buffer"; done\n' +
+      "  exit 0\n" +
+      "fi\n" +
+      "exit 0\n",
+    { mode: 0o755 },
+  );
+  const bigEarly = runAction({
+    CP_COMMAND: bigEarlyBuild,
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "b.json"),
+  });
+  check(
+    "action: a --help past one pipe buffer, flag early, still clears the guard",
+    bigEarly.status === 0 && !/too old to gate/.test(bigEarly.stdout + bigEarly.stderr),
+    `exit ${bigEarly.status} ${bigEarly.stderr.trim()}`,
+  );
+
+  // 7b2. The capability decision must not be delegated to a pipeline to grep either.
+  // A grep that refuses to read stdin and exits 1 decides nothing here: the same
+  // hostile PATH is used for the good build and the old one, so the pair cannot both
+  // pass by loosening the guard — the good build must pass, the old one must still
+  // be refused.
+  const hostileBin = path.join(tmp, "hostile-bin");
+  fs.mkdirSync(hostileBin, { recursive: true });
+  fs.writeFileSync(path.join(hostileBin, "grep"), "#!/usr/bin/env bash\nexit 1\n", { mode: 0o755 });
+  const hostilePath = `${hostileBin}:${process.env.PATH}`;
+  const goodUnderHostileGrep = runAction({
+    PATH: hostilePath,
+    CP_COMMAND: `${process.execPath} "${spacedCli}"`,
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "a-later.json"),
+  });
+  check(
+    "action: a build with --baseline passes the guard whatever grep does",
+    goodUnderHostileGrep.status === 0 && /known and recorded/.test(goodUnderHostileGrep.stdout),
+    `exit ${goodUnderHostileGrep.status} ${goodUnderHostileGrep.stderr.trim()}`,
+  );
+  const oldUnderHostileGrep = runAction({
+    PATH: hostilePath,
+    CP_COMMAND: oldBuild,
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "b.json"),
+  });
+  check(
+    "action: and a build without --baseline is still refused whatever grep does",
+    oldUnderHostileGrep.status === 2 && /does not support --baseline/.test(oldUnderHostileGrep.stderr),
+    `exit ${oldUnderHostileGrep.status} ${oldUnderHostileGrep.stderr.trim()}`,
+  );
+  // The refusal carries the size of what --help produced, so a short read reads as a
+  // read problem and not as a version fact.
+  check(
+    "action: the capability refusal says how much --help produced",
+    /--help produced \d+ bytes/.test(oldUnderHostileGrep.stderr),
+    oldUnderHostileGrep.stderr.trim(),
+  );
+
+  // 7c. An install whose --help prints nothing is BROKEN, not old — same rule as 5c,
+  // for the empty read rather than the failing exit. Silence is not evidence of age.
+  const silentBuild = path.join(tmp, "silent-cacheproof.sh");
+  fs.writeFileSync(
+    silentBuild,
+    "#!/usr/bin/env bash\n" + 'if [ "$1" = "--help" ]; then exit 0; fi\n' + "exit 2\n",
+    { mode: 0o755 },
+  );
+  const silent = runAction({
+    CP_COMMAND: silentBuild,
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "b.json"),
+  });
+  check("action: a silent --help exits 2", silent.status === 2, `exit ${silent.status}`);
+  check(
+    "action: a silent --help is reported as broken, not as merely old",
+    /printed no text|printed nothing/.test(silent.stdout + silent.stderr) &&
+      !/too old to gate/.test(silent.stdout + silent.stderr),
+    (silent.stdout + silent.stderr).trim(),
+  );
+
+  // 7d. The whole --help document is read, not its first buffer: a build whose flag is
+  // the LAST thing it prints must still pass the guard. This is the truncation pin the
+  // guard's own input deserves — 200 KB of text with --baseline at the end.
+  const bigHelpBuild = path.join(tmp, "big-help-cacheproof.sh");
+  fs.writeFileSync(
+    bigHelpBuild,
+    "#!/usr/bin/env bash\n" +
+      'if [ "$1" = "--help" ]; then\n' +
+      '  for i in $(seq 1 4000); do echo "usage line $i — filler text for the tail pin"; done\n' +
+      '  echo "  --baseline <file>   compare against a recorded baseline"\n' +
+      "  exit 0\n" +
+      "fi\n" +
+      "exit 0\n",
+    { mode: 0o755 },
+  );
+  const bigHelp = runAction({
+    CP_COMMAND: bigHelpBuild,
+    CP_BEFORE: path.join(FIX, "a.json"),
+    CP_AFTER: path.join(FIX, "b.json"),
+  });
+  check(
+    "action: a --help whose flag is its last line still clears the guard",
+    bigHelp.status === 0 && !/too old to gate/.test(bigHelp.stdout + bigHelp.stderr),
+    `exit ${bigHelp.status} ${bigHelp.stderr.trim()}`,
+  );
+
   // 8. Missing CP_COMMAND (127) fails with exit 2 and names the command in ::error::.
   const missingCmd = path.join(tmp, "no such binary");
   const missingRun = runAction({

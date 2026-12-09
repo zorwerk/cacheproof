@@ -137,13 +137,32 @@ if [ "$help_rc" -ne 0 ]; then
   echo "::error::cacheproof --help failed (exit $help_rc) — the installation is broken, not outdated"
   exit 2
 fi
-if ! printf '%s\n' "$help_out" | grep -q -- "--baseline"; then
-  echo "cacheproof: this cacheproof build does not support --baseline / --fail-on-new-miss." >&2
-  echo "cacheproof: refusing to run rather than failing in a way that reads like a real result." >&2
-  "${CP_CMD[@]}" --version >&2 2>/dev/null || true
-  echo "::error::cacheproof is installed but too old to gate (no --baseline). Pin a version that has it."
+if [ -z "$help_out" ]; then
+  # A read that produced nothing is a broken install, not an old one: calling it
+  # "too old to gate" would be the failure-wearing-a-friendlier-diagnosis defect
+  # this guard exists to prevent. Say what actually happened, and how much text
+  # --help did produce, so a truncated read is also visible as a read problem.
+  echo "cacheproof: the command ran but --help printed nothing (exit $help_rc): ${CP_CMD[*]}" >&2
+  echo "::error::cacheproof --help printed no text — the installation is broken, not outdated"
   exit 2
 fi
+# The capability check is the shell's own matcher on purpose. `printf … | grep -q`
+# looked equivalent and was not: grep -q exits at the first match and closes the
+# pipe, so under `set -o pipefail` the writer's EPIPE (status 141) becomes the
+# pipeline's status and inverts this test — a build whose --help DOES list
+# --baseline was reported as "too old to gate" in 7 of 5000 sampled runs under
+# load. No pipeline, no external binary, nothing to race.
+case "$help_out" in
+  *--baseline*) ;;
+  *)
+    echo "cacheproof: this cacheproof build does not support --baseline / --fail-on-new-miss." >&2
+    echo "cacheproof: refusing to run rather than failing in a way that reads like a real result." >&2
+    echo "cacheproof: --help produced ${#help_out} bytes and none of them named --baseline." >&2
+    "${CP_CMD[@]}" --version >&2 2>/dev/null || true
+    echo "::error::cacheproof is installed but too old to gate (no --baseline). Pin a version that has it."
+    exit 2
+    ;;
+esac
 
 "${CP_CMD[@]}" "${args[@]}" --json > "$CP_OUTPUT"
 code=$?
