@@ -3581,7 +3581,7 @@ const SWEEP_PROBE = {
   "--calls": "10",
   "--tokens-prefix": "600",
   "--tokens-total": "900",
-  "--port": "8351",
+  "--port": null, // filled in below: this run's gateway port, derived from the pid (see gwPort)
   "--upstream": "http://127.0.0.1:9999",
   "--baseline": null, // filled in below: written from the sweep pair
   "--write-baseline": null,
@@ -3615,7 +3615,13 @@ check("every advertised flag has a sweep probe value", uncovered.length === 0, u
 
 const sweepCap3 = path.join(ROOT, "test", "provider-usage", "cap-3.json");
 const sweepNoBreak = path.join(FIXTURES, "unusable__no-breakpoint");
-const gwPort = 8350;
+// A fixed 8350/8351 pair is wrong here: this repo routinely has several worktrees running the suite
+// at once, and a sibling run's listener made THIS row's baseline exit 1 on EADDRINUSE — every
+// gateway cell then compared identical blank output and the row went red for a reason that had
+// nothing to do with a flag. Derive both ports from this process instead; the probe port must
+// differ from the baseline's or the cell is a no-op by construction.
+const gwPort = 20000 + ((process.pid * 2) % 20000);
+SWEEP_PROBE["--port"] = String(gwPort + 1);
 const SWEEP_ROWS = [
   { name: "check", args: ["check", sweepA, sweepB] },
   // `diff` prints no price, so only --provider and --json reach it. --provider is measured on the
@@ -3629,6 +3635,12 @@ const SWEEP_ROWS = [
   // own rows (`usage` refuses them without --price), so they are not re-run here.
   { name: "usage --price", args: ["usage", sweepCap3, "--price", "--provider", "deepseek"], skip: ["--price", "--provider"], probe: { "--model": "deepseek-flash" } },
   { name: "rules", args: ["rules"] },
+  // The two COMMAND spellings the first sweep never visited. `help` and `version` read no option,
+  // so every flag handed to them must be refused by name — the early return they used to sit behind
+  // could never reach the refusal loop. The same-command flag (`help --help`, `version --version`)
+  // prints the same document and is the one conventional spelling, so it is the cell excluded.
+  { name: "help", args: ["help"], skip: ["--help"] },
+  { name: "version", args: ["version"], skip: ["--version"] },
   // --provider here must differ from the gateway's own default (openai) or the cell is a no-op by
   // construction; deepseek is a provider the rate table and the gateway both know.
   { name: "gateway", args: ["gateway", "--port", String(gwPort)], slow: true, probe: { "--provider": "deepseek" } },
@@ -3649,6 +3661,16 @@ let sweptCells = 0;
 for (const row of SWEEP_ROWS) {
   const invoke = row.slow ? runTimed : run;
   const before = invoke(row.args);
+  // A slow row's evidence is a line the process prints while it runs. If the baseline never reached
+  // that line (a busy port, a host slower than the window), every cell below would compare identical
+  // blank output and report silence that is not the flag's doing — so say that out loud instead.
+  if (row.slow) {
+    check(
+      `${row.name}: the baseline reached the listening line`,
+      /listening on/.test(before.stdout),
+      `exit ${before.code} stdout ${JSON.stringify(before.stdout.slice(0, 80))} stderr ${JSON.stringify(before.stderr.slice(0, 80))}`,
+    );
+  }
   const cells = [];
   for (const flag of helpFlags) {
     if (row.only && !row.only.includes(flag)) continue;

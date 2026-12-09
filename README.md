@@ -221,7 +221,9 @@ byte-identical output to the same run without it. Silence is not a refusal — i
 which is how `usage --price --calls N` once printed the price of one call for a request that asked
 about N. `test/run.js` grades the three surfaces against each other: the flag set in `--help` equals
 the flag set the parser accepts, and every advertised flag on every command changes stdout or exits
-2 naming the flag.
+2 naming the flag. The `help` and `version` command spellings read no option at all, so
+`cacheproof help --json` and `cacheproof version --calls 5` exit 2 naming the flag — the
+`--help`/`--version` flag form still just prints the document.
 
 ### Priced provider usage
 
