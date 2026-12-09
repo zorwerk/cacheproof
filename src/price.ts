@@ -11,6 +11,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import { CacheTtl } from "./ingest";
 import { estimateTokens } from "./canonical";
 
 export interface ModelRate {
@@ -19,6 +20,8 @@ export interface ModelRate {
   cache_read_per_mtok: number;
   output_per_mtok?: number;
   cache_write_1h_per_mtok?: number;
+  /** 1h write as a multiple of input, as the vendor states it (Anthropic: 2x). */
+  cache_write_1h_multiplier?: number;
   offpeak_input_per_mtok?: number;
   offpeak_cache_read_per_mtok?: number;
   offpeak_output_per_mtok?: number;
@@ -150,6 +153,26 @@ export interface PriceInput {
   totalTokens: number;
 }
 
+/** The TTL a capture declares, with the block it was read from. */
+export interface DeclaredCacheTtl {
+  ttl: CacheTtl;
+  path: string;
+}
+
+/**
+ * What the miss leg was actually billed at, and where that rate came from. A
+ * price without this block is a price whose write assumption is inferred from
+ * the provider name — which is how a 1h write was priced at the 5m rate.
+ */
+export interface WritePricing {
+  rate_per_mtok: number;
+  rate_field: "cache_write_per_mtok" | "cache_write_1h_per_mtok";
+  ttl: CacheTtl;
+  ttl_source: "declared" | "default";
+  /** Block whose `cache_control.ttl` declared it; null when the default was assumed. */
+  declared_at: string | null;
+}
+
 export interface Price {
   prefixTokens: number;
   totalTokens: number;
@@ -157,10 +180,70 @@ export interface Price {
   missCost: number;
   hitCost: number;
   multiple: number;
+  /** Null for an implicit provider: no write leg is priced, so no write rate is used. */
+  write: WritePricing | null;
 }
 
 export function estimateFromBytes(prefixBytes: number, totalBytes: number): PriceInput {
   return { prefixTokens: estimateTokens(prefixBytes), totalTokens: estimateTokens(totalBytes) };
+}
+
+/**
+ * The rate one cache write is billed at.
+ *
+ * A captured request declares the lifetime of the cache entry it creates, and a
+ * provider bills a write by that lifetime. Reading the declared TTL and then
+ * pricing it at the 5-minute rate is what this function exists to stop, so a 1h
+ * declaration on a row that carries no 1h column is a REFUSAL (exit 2 by the
+ * caller's RateError path), never a fallback: the fallback understates the bill
+ * by the multiplier the row itself records.
+ *
+ * `cache_write_1h_multiplier` is checked here, at the point of use, because it is
+ * a claim the table makes about its own arithmetic (`1h write = multiplier × input`).
+ * A row whose 1h column contradicts its own multiplier is a broken table, and
+ * pricing from half of it would carry that contradiction into the bill.
+ */
+function resolveWrite(rate: ModelRate, declared: DeclaredCacheTtl | undefined, label: string): WritePricing {
+  const ttl = declared?.ttl ?? "5m";
+  if (ttl === "1h") {
+    const oneHour = rate.cache_write_1h_per_mtok;
+    if (typeof oneHour !== "number" || !Number.isFinite(oneHour)) {
+      throw new RateError(
+        `${label} declares no cache_write_1h_per_mtok, and the capture declares ` +
+          `cache_control.ttl "1h" at ${declared ? declared.path : "a cached block"}: a 1h write priced at the ` +
+          `5m rate is the understatement this field exists to prevent. Add the field to the rate row, or ` +
+          `capture the request with the 5m TTL.`,
+      );
+    }
+    const multiplier = rate.cache_write_1h_multiplier;
+    if (typeof multiplier === "number" && Number.isFinite(multiplier)) {
+      const implied = rate.input_per_mtok * multiplier;
+      if (Math.abs(oneHour - implied) > 1e-9) {
+        throw new RateError(
+          `${label} is internally inconsistent: cache_write_1h_per_mtok ${oneHour} is not ` +
+            `input_per_mtok ${rate.input_per_mtok} x cache_write_1h_multiplier ${multiplier} (${implied})`,
+        );
+      }
+    }
+    return {
+      rate_per_mtok: oneHour,
+      rate_field: "cache_write_1h_per_mtok",
+      ttl,
+      ttl_source: "declared",
+      declared_at: declared ? declared.path : null,
+    };
+  }
+  const fiveMinute = rate.cache_write_per_mtok;
+  if (typeof fiveMinute !== "number" || !Number.isFinite(fiveMinute)) {
+    throw new RateError(`${label} declares no cache_write_per_mtok, so a cache write has no rate to bill at`);
+  }
+  return {
+    rate_per_mtok: fiveMinute,
+    rate_field: "cache_write_per_mtok",
+    ttl,
+    ttl_source: declared ? "declared" : "default",
+    declared_at: declared ? declared.path : null,
+  };
 }
 
 /**
@@ -169,23 +252,34 @@ export function estimateFromBytes(prefixBytes: number, totalBytes: number): Pric
  *
  * explicit (Anthropic): a miss bills the WHOLE request at the cache-write rate —
  * that is the 1.25x trap — while a hit bills the prefix at the read rate and the
- * tail at input rate.
+ * tail at input rate. Which write rate is used is decided by the TTL the capture
+ * declares (`declared`), and the answer is carried on the price as `write` so the
+ * report can name it instead of leaving it inferred.
+ *
  * implicit (OpenAI, DeepSeek): no write leg is priced here. OpenAI does publish 30m and
  * 12h write columns, but its cache is implicit and this pricer reads a write rate only
  * on the explicit branch; DeepSeek printed no cache-write column on 2026-12-03, and the
  * write rate recorded for it is this project's internal default. Either way a miss is
- * plain input and a hit bills the prefix at the cached-input rate.
+ * plain input and a hit bills the prefix at the cached-input rate — so `write` is null.
  */
-export function computePrice(input: PriceInput, rate: ModelRate, cacheMode: "explicit" | "implicit"): Price {
+export function computePrice(
+  input: PriceInput,
+  rate: ModelRate,
+  cacheMode: "explicit" | "implicit",
+  declared?: DeclaredCacheTtl,
+  label = "the rate row",
+): Price {
   const prefixTokens = Math.max(0, Math.round(input.prefixTokens));
   const totalTokens = Math.max(prefixTokens, Math.round(input.totalTokens));
   const tailTokens = totalTokens - prefixTokens;
 
   const perToken = (value: number, perMtok: number): number => (value / 1_000_000) * perMtok;
 
+  const write = cacheMode === "explicit" ? resolveWrite(rate, declared, label) : null;
+
   const missCost =
     cacheMode === "explicit"
-      ? perToken(totalTokens, rate.cache_write_per_mtok)
+      ? perToken(totalTokens, (write as WritePricing).rate_per_mtok)
       : perToken(totalTokens, rate.input_per_mtok);
 
   const hitCost =
@@ -193,7 +287,7 @@ export function computePrice(input: PriceInput, rate: ModelRate, cacheMode: "exp
 
   const multiple = hitCost > 0 ? missCost / hitCost : Number.POSITIVE_INFINITY;
 
-  return { prefixTokens, totalTokens, tailTokens, missCost, hitCost, multiple };
+  return { prefixTokens, totalTokens, tailTokens, missCost, hitCost, multiple, write };
 }
 
 export function formatUsd(value: number): string {

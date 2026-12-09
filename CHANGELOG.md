@@ -13,6 +13,23 @@ All notable changes to `cacheproof` will be documented in this file.
   the average of two shapes is a figure about no capture.
 
 ### Fixed
+- **`check`/`diff` price a 1h cache write at the 1h rate — and say which rate they used.** The
+  capture declares the lifetime (`cache_control.ttl`); the pricer reads it off request B and bills
+  the write leg at `cache_write_1h_per_mtok` when it is `"1h"`. Before this, `cache_write_1h_per_mtok`
+  was declared in the rate table and in the `ModelRate` type and read by **nothing**, so a capture
+  asking for a 1-hour entry was billed at the 5-minute rate (2.5 vs 4.0 USD/Mtok on
+  `claude-sonnet-5-5`) with no line in the report admitting it. Now: a capture that declares no TTL
+  keeps the 5m rate and the report states it as an assumption (`write rate: 5m — 2.5 USD/Mtok (no
+  cache_control.ttl on the cached blocks, so the 5m default is assumed)`); a 1h capture on a row that
+  carries no 1h column is **exit 2 naming the field**, never a 5m fallback; an unknown lifetime
+  (`"2h"`) or two lifetimes across breakpoints is exit 2, because one write leg is one rate. The hit
+  leg is unchanged. `--json` carries `price.write` (`rate_per_mtok`, `rate_field`, `ttl`,
+  `ttl_source`, `declared_at`) from `check` and `price`. `cache_write_1h_multiplier` is read at the
+  point of use: a row whose 1h column contradicts its own multiplier is refused rather than billed.
+- **The unread-rate-field guard no longer counts a type declaration as readership.** A field named
+  only in an `interface` is the shape a value must have, not a place a value is used — which is
+  exactly how `cache_write_1h_per_mtok` sat unused while the guard stayed green. The scan strips
+  `interface` bodies first, so a field that survives only in its declaration now fails as unread.
 - **`usage` now refuses the flags it never honoured.** `--calls` (without `--price`),
   `--max-miss-multiple`, `--baseline`, `--write-baseline` and `--fail-on-new-miss` were accepted on
   `usage` and silently ignored: `usage f.json --baseline b.json` exited 0 having read nothing, and

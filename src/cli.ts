@@ -42,6 +42,7 @@ import {
   prefillScope,
   renderHuman,
   renderJson,
+  writeBasisLine,
 } from "./report";
 import {
   UsageError,
@@ -319,7 +320,19 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
     prefixTokens: estimateTokens(prefixBytes),
     totalTokens: estimateTokens(b.canonical.bytes.length),
   };
-  const price = computePrice(priceInput, resolved.rate, cacheMode);
+  // The write leg being priced is B's: a miss rewrites THIS request, so the TTL B
+  // declares is the one that bills. A TTL declared only in A is not read — that
+  // request is not the one being written.
+  const declaredTtl = b.cacheTtl
+    ? { ttl: b.cacheTtl, path: b.cacheTtlPath ?? "request B" }
+    : undefined;
+  const price = computePrice(
+    priceInput,
+    resolved.rate,
+    cacheMode,
+    declaredTtl,
+    `rate row ${options.provider}/${resolved.model}`,
+  );
 
   const broken = classification.inCachedRegion;
   // A provider-reported miss cannot be priced from bytes (the pricer reads no
@@ -537,6 +550,8 @@ function main(argv: string[]): number {
         { prefixTokens, totalTokens },
         resolved.rate,
         resolved.provider.cache_mode,
+        undefined,
+        `rate row ${provider}/${resolved.model}`,
       );
       const bothNamed = typeof providerFlag === "string" && typeof modelFlag === "string";
       const reproduceParts = [
@@ -570,6 +585,10 @@ function main(argv: string[]): number {
               ...price,
               multiple: bothNamed ? price.multiple : null,
               ...(withheldReason ? { multiple_withheld: withheldReason } : {}),
+              // A calculation declares its write assumption too: --tokens-* names
+              // no cache_control, so the TTL here is always the 5m default and the
+              // document says so rather than leaving it to be inferred from the bill.
+              write: price.write,
               invocation,
               calls,
               // Same scoped block `check` emits, from the same builder: this
@@ -581,6 +600,13 @@ function main(argv: string[]): number {
             2,
           )}\n`);
       } else {
+        // This command reads no capture, so it can never see a `cache_control.ttl`.
+        // Saying that out loud is the point: the 5m rate is an assumption, and an
+        // assumption printed is one a reader can overrule by running `check`.
+        const writeLine = writeBasisLine(
+          price.write,
+          "no captured request, so no cache_control.ttl to read — the 5m default is assumed",
+        );
         process.stdout.write(
           `cacheproof ${VERSION} — ${table.display ?? `pricing as of ${table.as_of}`}\n` +
             `${provider} / ${resolved.model}` +
@@ -591,6 +617,7 @@ function main(argv: string[]): number {
             `prefix ${price.prefixTokens} tok · tail ${price.tailTokens} tok · total ${price.totalTokens} tok\n` +
             `miss ${price.missCost.toFixed(8)} USD · hit ${price.hitCost.toFixed(8)} USD` +
             (bothNamed ? ` · ${price.multiple.toFixed(4)}x\n` : `\nmultiple  ${withheldReason}\n`) +
+            (writeLine ? `${writeLine}\n` : "") +
             // --calls is documented on this command, so it must actually print
             // something: a flag that is advertised and then silent is the same
             // defect as a gate that fails to gate.
