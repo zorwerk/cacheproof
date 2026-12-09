@@ -158,6 +158,15 @@ const FLAG_REFUSAL_REASON: Record<string, string> = {
  */
 export const ACCEPTED_FLAGS: readonly string[] = Object.freeze([...KNOWN_FLAGS].sort());
 
+/**
+ * The commands the table above declares, exported so `test/run.js` can prove its sweep visits every
+ * one of them. The sweep's rows are hand-written, and the only thing that graded them was a floor on
+ * the total cell count — a new command with a silently dropped flag would be swept zero times and
+ * every green line would still print. The command set has to come from here, not from the test file
+ * that is being graded.
+ */
+export const COMMANDS: readonly string[] = Object.freeze(Object.keys(COMMAND_FLAGS));
+
 function parseArgs(argv: string[]): Parsed {
   const flags = new Map<string, string | true>();
   const positionals: string[] = [];

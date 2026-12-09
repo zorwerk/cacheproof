@@ -3646,6 +3646,68 @@ const SWEEP_ROWS = [
   { name: "gateway", args: ["gateway", "--port", String(gwPort)], slow: true, probe: { "--provider": "deepseek" } },
 ];
 
+// The denominator one level up. The flag set comes from --help and the parser; the COMMAND set used
+// to come from this file's own SWEEP_ROWS literal, and the only assertion on it was a floor on the
+// total cell count (`sweptCells >= 100`). Add a ninth command with a silently dropped flag and the
+// sweep visits it zero times while every line stays green — the same defect as a refusal loop whose
+// pair set is built from the table it is grading, one level up. So the command set is read from the
+// CLI, and every command × flag cell must be graded by a row: a new command is red until it has a
+// row, and a `skip` that hides a cell is red unless the same command grades it on another row.
+const DECLARED_COMMANDS = Array.isArray(cliModule.COMMANDS) ? cliModule.COMMANDS : [];
+// Two cells cannot be graded behaviourally: the command spelling of the flag it is named after
+// prints the same document with and without it (`help --help`, `version --version`). Declared rather
+// than skipped quietly — the comparison below is an equality, so an entry that is no longer needed
+// also fails instead of silently widening the exception.
+const UNGRADED_BY_DESIGN = new Set(["help\t--help", "version\t--version"]);
+
+function ungradedCells(commands, flags, rows) {
+  const graded = new Set();
+  for (const row of rows) {
+    for (const flag of flags) {
+      if (row.only && !row.only.includes(flag)) continue;
+      if (row.skip && row.skip.includes(flag)) continue;
+      graded.add(`${row.args[0]}\t${flag}`);
+    }
+  }
+  const missing = [];
+  for (const command of commands) {
+    for (const flag of flags) {
+      if (!graded.has(`${command}\t${flag}`)) missing.push(`${command}\t${flag}`);
+    }
+  }
+  return missing;
+}
+
+check("the built CLI exports the command set its table declares", DECLARED_COMMANDS.length > 0, `${DECLARED_COMMANDS.length} commands`);
+const ungraded = ungradedCells(DECLARED_COMMANDS, helpFlags, SWEEP_ROWS);
+const unswept = ungraded.filter((cell) => !UNGRADED_BY_DESIGN.has(cell));
+const staleException = [...UNGRADED_BY_DESIGN].filter((cell) => !ungraded.includes(cell));
+check(
+  `${DECLARED_COMMANDS.length} commands × ${helpFlags.size} flags: every cell is swept by a row (except ${UNGRADED_BY_DESIGN.size} declared spellings)`,
+  unswept.length === 0 && staleException.length === 0,
+  `${unswept.length > 0 ? `no row sweeps: ${unswept.join(" ")}` : ""}${staleException.length > 0 ? ` declared ungraded but swept: ${staleException.join(" ")}` : ""}`,
+);
+// Positive controls: a comparator that cannot see a command with no row, or a skip that hides a
+// cell, is grading a set it could never fail on.
+const plantedCommand = ungradedCells([...DECLARED_COMMANDS, "planted-command"], helpFlags, SWEEP_ROWS).filter(
+  (cell) => cell.startsWith("planted-command\t"),
+);
+check(
+  "the sweep-coverage comparison fails on a planted command",
+  plantedCommand.length === helpFlags.size,
+  `${plantedCommand.length} of ${helpFlags.size} flags ungraded for the planted command`,
+);
+const plantedSkip = ungradedCells(
+  ["rules"],
+  helpFlags,
+  SWEEP_ROWS.map((row) => (row.args[0] === "rules" ? { ...row, skip: ["--json"] } : row)),
+);
+check(
+  "the sweep-coverage comparison fails on a skip that hides a cell",
+  plantedSkip.length === 1 && plantedSkip[0] === "rules\t--json",
+  plantedSkip.join(" ") || "nothing went ungraded — the comparator ignores skip",
+);
+
 // `gateway` listens until killed, so its baseline and its "changed" cells need a timeout; a
 // refusal exits before the listen call and costs nothing.
 function runTimed(args) {

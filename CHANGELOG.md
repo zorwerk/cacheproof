@@ -61,7 +61,12 @@ All notable changes to `cacheproof` will be documented in this file.
   no-op). Against the previous build that suite prints 66 silent cells: the 42 above plus 24 on
   `help`/`version`. The gateway row derives its ports from the test process so two suites running in
   this repo's worktrees cannot collide, and a baseline that never reaches the listening line is
-  reported as such instead of grading every cell "identical".
+  reported as such instead of grading every cell "identical". The sweep's COMMAND set is read from
+  the table's keys (`COMMANDS`), not from the test file's own row list — the row list was the one
+  denominator still grading itself, so a command added with no row would have been swept zero times
+  while every total still passed — and every command × flag cell must be graded except the two
+  `help --help` / `version --version` spellings, which print the same document either way; the
+  comparison is an equality, so an exception that is no longer needed is red too.
 - **`check`/`diff` price a 1h cache write at the 1h rate — and say which rate they used.** The
   capture declares the lifetime (`cache_control.ttl`); the pricer reads it off request B and bills
   the write leg at `cache_write_1h_per_mtok` when it is `"1h"`. Before this, `cache_write_1h_per_mtok`
