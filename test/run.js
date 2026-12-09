@@ -13,7 +13,7 @@
  * Run: npm test    (after npm run build)
  */
 
-const { execFileSync } = require("child_process");
+const { execFileSync, spawnSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -3065,7 +3065,9 @@ section("provider usage pricing");
       `usage refuses ${flag} by name instead of accepting it and doing nothing`,
       refused.code === 2 &&
         refused.stdout === "" &&
-        new RegExp(`${flag} is not valid on usage`).test(refused.stderr),
+        // The judgement, not one sentence: the flag is named and the command it is wrong for is
+        // named. (The sentence gained "only valid on check" when the per-command table landed.)
+        new RegExp(`${flag} is (?:only valid on check, not|not valid on) usage`).test(refused.stderr),
       `${refused.code} ${refused.stderr.trim()} :: ${refused.stdout.slice(0, 60)}`,
     );
   }
@@ -3165,6 +3167,176 @@ try {
 check("gateway CLI with invalid port exits 2", gwBadPort && gwBadPort.status === 2, `got ${gwBadPort ? gwBadPort.status : 0}`);
 check("gateway CLI with invalid port prints error", gwBadPort && /--port must be a valid port number/.test(gwBadPort.stderr));
 
+
+// ---------------------------------------------- D3: --help and the parser must describe one CLI
+// `usage --price --calls N` was advertised in --help, parsed, validated and then dropped: the run
+// exited 0 with byte-identical output, so the silence read as arithmetic. That was found by hand.
+// This section makes the class machine-detectable in three parts:
+//   1. the flag set in --help EQUALS the flag set the parser accepts — no help-only flag (refused
+//      as unknown) and no parser-only flag (`--port` was accepted on every command and read by one);
+//   2. every advertised flag, on every command, either changes stdout/exit code or refuses BY NAME;
+//   3. the refusal names the flag the caller typed — a bare exit 2, or "unknown option", is not a
+//      refusal of a known flag.
+section("help vs parser");
+
+const cliModule = require(path.join(ROOT, "dist", "cli.js"));
+// The parser's own accepted set. Guarded rather than asserted-inline: on a build that does not
+// export it the sweep below still runs (and reports the no-ops), and this check names why the
+// reverse-direction comparison cannot speak for that build.
+const ACCEPTED_FLAGS = Array.isArray(cliModule.ACCEPTED_FLAGS) ? cliModule.ACCEPTED_FLAGS : [];
+check("the built CLI exports the flag set its parser accepts",
+  ACCEPTED_FLAGS.length > 0 && ACCEPTED_FLAGS.every((flag) => typeof flag === "string"),
+  `${ACCEPTED_FLAGS.length} exported`);
+const HELP_TEXT = run(["--help"]).stdout;
+const helpFlags = new Set(HELP_TEXT.match(/--[a-z][a-z0-9-]*/g) || []);
+
+// The comparison as a function, so a planted flag can prove it is able to fail.
+function flagDrift(text, accepted) {
+  const inHelp = new Set(text.match(/--[a-z][a-z0-9-]*/g) || []);
+  return {
+    notParsed: [...inHelp].filter((flag) => !accepted.includes(flag)),
+    notHelp: accepted.filter((flag) => !inHelp.has(flag)),
+  };
+}
+const drift = flagDrift(HELP_TEXT, ACCEPTED_FLAGS);
+check("--help advertises no flag the parser rejects", drift.notParsed.length === 0, drift.notParsed.join(" "));
+check("the parser accepts no flag --help omits", drift.notHelp.length === 0, drift.notHelp.join(" "));
+check("--help advertises the whole flag surface", helpFlags.size >= 14, `${helpFlags.size} flags`);
+// Positive control: a comparator that cannot see a planted flag is grading nothing. Also proves the
+// extractor reads a line it has never seen, not a list of the flags it expects.
+const plantedDrift = flagDrift(`${HELP_TEXT}\n  --not-a-real-flag <n>   planted\n`, ACCEPTED_FLAGS);
+check("the help/parser comparison fails on a planted flag",
+  plantedDrift.notParsed.includes("--not-a-real-flag"), JSON.stringify(plantedDrift));
+// ...and the reverse direction, which is the one that hid --port: a parser flag missing from help.
+// Every mention is removed, not one line — `--upstream` appears in the Usage block as well, and a
+// control that leaves a mention behind would silently pass while the document really did omit it.
+const plantedMissing = flagDrift(HELP_TEXT.split("--upstream").join("upstream"), ACCEPTED_FLAGS);
+check("the help/parser comparison catches a flag deleted from help",
+  plantedMissing.notHelp.length === 1 && plantedMissing.notHelp[0] === "--upstream", JSON.stringify(plantedMissing));
+
+// Every advertised flag needs a probe value, so adding a flag to the CLI without sweeping it is red
+// rather than silently uncovered.
+const SWEEP_PROBE = {
+  "--provider": "openai",
+  "--model": "claude-opus-5-5",
+  "--rates": null, // filled in below: a copy of the shipped table with a different display name
+  "--max-miss-multiple": "5",
+  "--calls": "10",
+  "--tokens-prefix": "600",
+  "--tokens-total": "900",
+  "--port": "8351",
+  "--upstream": "http://127.0.0.1:9999",
+  "--baseline": null, // filled in below: written from the sweep pair
+  "--write-baseline": null,
+  "--fail-on-new-miss": null,
+  "--json": null,
+  "--price": null,
+  "--help": null,
+  "--version": null,
+};
+const SWEEP_TMP = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-sweep-"));
+const sweepRatesFile = path.join(SWEEP_TMP, "rates-under-test.json");
+{
+  // A DIFFERENT table, not the shipped one: `check --rates rates/rates.json` is a no-op by
+  // construction (same numbers), which would read as a silent no-op in the sweep and as a bug in
+  // the fix. `display` is what the report prints as its header.
+  const table = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+  table.display = "rate table under test (help/parser sweep)";
+  fs.writeFileSync(sweepRatesFile, `${JSON.stringify(table, null, 2)}\n`);
+}
+const sweepPair = path.join(FIXTURES, "r1-volatile-above-breakpoint__hostile");
+const sweepA = path.join(sweepPair, "a.json");
+const sweepB = path.join(sweepPair, "b.json");
+const sweepBaselineFile = path.join(SWEEP_TMP, "baseline.json");
+run(["check", sweepA, sweepB, "--write-baseline", sweepBaselineFile]);
+SWEEP_PROBE["--rates"] = sweepRatesFile;
+SWEEP_PROBE["--baseline"] = sweepBaselineFile;
+SWEEP_PROBE["--write-baseline"] = path.join(SWEEP_TMP, "written-by-sweep.json");
+
+const uncovered = [...helpFlags].filter((flag) => !(flag in SWEEP_PROBE));
+check("every advertised flag has a sweep probe value", uncovered.length === 0, uncovered.join(" "));
+
+const sweepCap3 = path.join(ROOT, "test", "provider-usage", "cap-3.json");
+const sweepNoBreak = path.join(FIXTURES, "unusable__no-breakpoint");
+const gwPort = 8350;
+const SWEEP_ROWS = [
+  { name: "check", args: ["check", sweepA, sweepB] },
+  // `diff` prints no price, so only --provider and --json reach it. --provider is measured on the
+  // pair where it is OBSERVABLE (an Anthropic capture with no breakpoint is uncomparable, an
+  // OpenAI one prices by shared prefix), not on the pair where both providers happen to agree.
+  { name: "diff", args: ["diff", sweepA, sweepB], skip: ["--provider"] },
+  { name: "diff (no breakpoint pair)", args: ["diff", path.join(sweepNoBreak, "a.json"), path.join(sweepNoBreak, "b.json")], only: ["--provider"] },
+  { name: "price", args: ["price", "--tokens-prefix", "640", "--tokens-total", "695"] },
+  { name: "usage", args: ["usage", sweepCap3] },
+  // The priced row already carries --price and --provider; those two cells are measured by their
+  // own rows (`usage` refuses them without --price), so they are not re-run here.
+  { name: "usage --price", args: ["usage", sweepCap3, "--price", "--provider", "deepseek"], skip: ["--price", "--provider"], probe: { "--model": "deepseek-flash" } },
+  { name: "rules", args: ["rules"] },
+  // --provider here must differ from the gateway's own default (openai) or the cell is a no-op by
+  // construction; deepseek is a provider the rate table and the gateway both know.
+  { name: "gateway", args: ["gateway", "--port", String(gwPort)], slow: true, probe: { "--provider": "deepseek" } },
+];
+
+// `gateway` listens until killed, so its baseline and its "changed" cells need a timeout; a
+// refusal exits before the listen call and costs nothing.
+function runTimed(args) {
+  const result = spawnSync(process.execPath, [CLI, ...args], {
+    encoding: "utf8",
+    timeout: 900,
+    killSignal: "SIGTERM",
+  });
+  return { code: result.status, stdout: String(result.stdout || ""), stderr: String(result.stderr || "") };
+}
+
+let sweptCells = 0;
+for (const row of SWEEP_ROWS) {
+  const invoke = row.slow ? runTimed : run;
+  const before = invoke(row.args);
+  const cells = [];
+  for (const flag of helpFlags) {
+    if (row.only && !row.only.includes(flag)) continue;
+    if (row.skip && row.skip.includes(flag)) continue;
+    const value = row.probe && flag in row.probe ? row.probe[flag] : SWEEP_PROBE[flag];
+    const after = invoke([...row.args, flag, ...(value === null ? [] : [value])]);
+    sweptCells += 1;
+    if (after.code === 2 && after.stdout === "" && after.stderr.includes(flag)) {
+      cells.push({ flag, verdict: "refused by name" });
+    } else if (after.code !== before.code || after.stdout !== before.stdout) {
+      cells.push({ flag, verdict: "changed" });
+    } else {
+      cells.push({ flag, verdict: "SILENT NO-OP" });
+    }
+  }
+  const silent = cells.filter((cell) => cell.verdict === "SILENT NO-OP").map((cell) => cell.flag);
+  // The matrix is the deliverable as much as the assertion: `CACHEPROOF_SWEEP_MATRIX=1 npm test`
+  // prints every cell, so a reviewer reads the same table the suite graded instead of trusting a
+  // summary of it.
+  if (process.env.CACHEPROOF_SWEEP_MATRIX === "1") {
+    for (const cell of cells) process.stdout.write(`MATRIX\t${row.name}\t${cell.flag}\t${cell.verdict}\n`);
+  }
+  check(
+    `${row.name}: every advertised flag changes something or is refused by name`,
+    silent.length === 0,
+    silent.length === 0
+      ? ""
+      : `${silent.join(" ")} exit ${before.code} with byte-identical output — the flag is advertised and ignored`,
+  );
+  // A cell count of zero would pass the check above by sweeping nothing.
+  check(`${row.name}: the sweep ran at least one cell`, cells.length > 0, `${cells.length}`);
+}
+check("the sweep covered the whole flag surface on every command", sweptCells >= 100, `${sweptCells} cells`);
+
+// Negative control on the verdict itself: a flag whose value equals the default MUST read as a
+// no-op, or the sweep is calling every flag "changed" and cannot fail.
+const controlBefore = run(["check", sweepA, sweepB]);
+const controlAfter = run(["check", sweepA, sweepB, "--max-miss-multiple", "1"]);
+check(
+  "the sweep's verdict can report a no-op (control: --max-miss-multiple 1 == the default)",
+  controlAfter.code === controlBefore.code && controlAfter.stdout === controlBefore.stdout,
+  "the control pair differed, so the verdict above proves nothing",
+);
+
+fs.rmSync(SWEEP_TMP, { recursive: true, force: true });
 
 
 // with an unhandled EPIPE stack trace. Destroy the child's stdout immediately and assert a clean 0.

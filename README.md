@@ -187,6 +187,15 @@ Options: `--provider anthropic|openai|deepseek` · `--model <name>` · `--rates 
 `--port <n>` · `--upstream <url>` ·
 `--baseline <file>` · `--write-baseline <file>` · `--fail-on-new-miss`.
 
+**A flag is accepted only by the commands that read it.** The parser knows every flag, and `--help`
+advertises each one once, so the commands themselves decide: `check --tokens-prefix 640` and
+`price --baseline b.json` exit 2 with the flag named on stderr, instead of exiting 0 with
+byte-identical output to the same run without it. Silence is not a refusal — it reads as an answer,
+which is how `usage --price --calls N` once printed the price of one call for a request that asked
+about N. `test/run.js` grades the three surfaces against each other: the flag set in `--help` equals
+the flag set the parser accepts, and every advertised flag on every command changes stdout or exits
+2 naming the flag.
+
 ### Priced provider usage
 
 `cacheproof usage --price` prices a captured provider response directly from its `usage` payload and `rates/rates.json` (`--provider` is required and no default model is assumed; pass multiple captures to attribute prefix misses across consecutive calls):
