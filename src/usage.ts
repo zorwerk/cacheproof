@@ -587,6 +587,13 @@ export interface UsagePricingBlock {
   /** The stated cause of a non-zero delta, printed beside it so a tolerance never becomes an
    *  unexplained number. Currently: the provider rounds its own figure at 8 decimal places. */
   delta_note?: string;
+  /** The `--calls` count the bill was extrapolated to. Present only when the flag was
+   *  given and > 1, so its absence means "no bill printed", never "zero calls". */
+  calls?: number;
+  /** `total_usd × calls` — every token class priced, unlike `check`'s prefill-only figure. */
+  extrapolated_usd?: number;
+  /** `peak_total_usd × calls`, present beside it only when the row carries headline rates. */
+  extrapolated_peak_usd?: number;
   reproduce: string;
   attribution: AttributionEntry[];
 }
@@ -604,6 +611,8 @@ export interface PriceUsageOptions {
   model?: string;
   ratesFile?: string;
   table: RateTable;
+  /** `--calls`: extrapolate the priced total of ONE captured call. Values <= 1 mean "no bill". */
+  calls?: number;
 }
 
 const UTC_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
@@ -926,6 +935,10 @@ function priceSingleUsage(
     requestedModel,
   ];
   if (options.ratesFile) reproduceParts.push("--rates", options.ratesFile);
+  // A reproduce line that drops a flag does not reproduce the output it sits in: the
+  // bill is part of the transcript, so the command that prints it names --calls too.
+  const callCount = options.calls !== undefined && options.calls > 1 ? options.calls : undefined;
+  if (callCount !== undefined) reproduceParts.push("--calls", String(callCount));
 
   const sourceUrl = options.table.sources?.[options.provider] ?? null;
 
@@ -966,6 +979,15 @@ function priceSingleUsage(
     total_usd: totalUsd,
     arithmetic,
     ...(peakTotalUsd !== undefined ? { peak_total_usd: peakTotalUsd, peak_arithmetic: peakArithmetic } : {}),
+    ...(callCount !== undefined
+      ? {
+          calls: callCount,
+          extrapolated_usd: totalUsd * callCount,
+          ...(peakTotalUsd !== undefined
+            ? { extrapolated_peak_usd: peakTotalUsd * callCount }
+            : {}),
+        }
+      : {}),
     ...providerFigures,
     reproduce: reproduceParts.join(" "),
     attribution: [],
@@ -1127,6 +1149,19 @@ export function renderPricedUsageHuman(item: PricedUsageReport, showAttribution:
   if (pricing.peak_total_usd !== undefined && pricing.peak_arithmetic !== undefined) {
     lines.push(`peak total ${formatMoney9(pricing.peak_total_usd)} USD (the table's headline rates)`);
     lines.push(`  = ${pricing.peak_arithmetic}`);
+  }
+  // --calls on usage --price prices EVERY class, so the extrapolated figure is a bill, not
+  // a prefill figure: it is labelled with the word, and the assumption it rests on is named
+  // on the next line rather than left for the reader to infer from the multiplication.
+  if (pricing.calls !== undefined && pricing.extrapolated_usd !== undefined) {
+    const billParts = [`${pricing.basis} ${formatMoney9(pricing.extrapolated_usd)} USD`];
+    if (pricing.extrapolated_peak_usd !== undefined) {
+      billParts.push(`peak ${formatMoney9(pricing.extrapolated_peak_usd)} USD`);
+    }
+    lines.push(`bill at ${pricing.calls} calls  ${billParts.join(" · ")}`);
+    lines.push(
+      `  = this capture's priced total × ${pricing.calls} — every call assumed to carry this capture's shape, cache-read share included`,
+    );
   }
   if (pricing.provider_list_cost !== undefined || pricing.provider_allowance !== undefined) {
     const providerParts: string[] = [];

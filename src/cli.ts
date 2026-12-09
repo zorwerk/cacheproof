@@ -404,7 +404,8 @@ Options
   --rates <file>                         replace the rate table (data, not code)
   --max-miss-multiple <n>                default 1.0; exit 1 when the miss multiple exceeds it
   --calls <n>                            also show the extrapolated PREFILL cost
-                                         (output tokens are never priced)
+                                         (on usage --price: the priced bill at n calls,
+                                         all five token classes, one capture's shape)
   --price                                price provider usage rows using rates.json (requires --provider)
   --json                                 machine-readable output
   --write-baseline <file>                record this run's findings as the known set
@@ -605,6 +606,28 @@ function main(argv: string[]): number {
         process.stderr.write("cacheproof: usage needs at least one response JSON file\n");
         return 2;
       }
+      // A flag this command cannot honour is refused here, never accepted and then ignored —
+      // the same rule --price follows on every other command. Before this, `usage f.json
+      // --baseline b.json` exited 0 having read nothing, and `usage --price --calls N`
+      // printed no bill at all: the flag was advertised in --help and silently dropped.
+      const unhonouredOnUsage: Array<[string, string]> = [
+        ["--max-miss-multiple", "the gate applies to check's miss multiple; a usage report is not a verdict"],
+        ["--baseline", "a baseline records check findings"],
+        ["--write-baseline", "a baseline records check findings"],
+        ["--fail-on-new-miss", "a baseline records check findings"],
+      ];
+      for (const [flag, why] of unhonouredOnUsage) {
+        if (parsed.flags.has(flag)) {
+          process.stderr.write(`cacheproof: ${flag} is not valid on usage — ${why}\n`);
+          return 2;
+        }
+      }
+      if (typeof callsFlag === "string" && !parsed.flags.has("--price")) {
+        process.stderr.write(
+          "cacheproof: --calls needs --price on usage — an unpriced usage report has no cost to extrapolate\n",
+        );
+        return 2;
+      }
       if (parsed.flags.has("--price")) {
         if (typeof providerFlag !== "string") {
           process.stderr.write(
@@ -613,11 +636,20 @@ function main(argv: string[]): number {
           return 2;
         }
         const table = loadRates(options.ratesFile);
+        // One captured call, one bill: multiplying each of N different captures by the same
+        // call count would be a figure about a shape no single payload has, so refuse it.
+        if (calls > 1 && parsed.positionals.length > 1) {
+          process.stderr.write(
+            "cacheproof: --calls extrapolates one captured call; pass a single file\n",
+          );
+          return 2;
+        }
         const priced = priceUsageFiles(parsed.positionals, {
           provider,
           model: options.model,
           ratesFile: options.ratesFile,
           table,
+          calls,
         });
         const mismatches = priced.filter((p) => p.report.reconciliation.status === "mismatch");
         if (json) {

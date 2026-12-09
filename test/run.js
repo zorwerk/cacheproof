@@ -2735,6 +2735,115 @@ section("provider usage pricing");
     multiPriced.stdout,
   );
 
+  // 12b. --calls on `usage --price` is honoured, not advertised and dropped. The bill is the
+  // priced total × the count, and the test computes that product from the JSON rather than
+  // matching a printed string, so a wrong multiplier cannot pass on formatting.
+  const noCalls = runJson(["usage", path.join(UFIX, "cap-3.json"), "--price", "--provider", "deepseek"]);
+  const billed = run([
+    "usage",
+    path.join(UFIX, "cap-3.json"),
+    "--price",
+    "--provider",
+    "deepseek",
+    "--calls",
+    "18420",
+  ]);
+  const billedJson = runJson([
+    "usage",
+    path.join(UFIX, "cap-3.json"),
+    "--price",
+    "--provider",
+    "deepseek",
+    "--calls",
+    "18420",
+  ]);
+  check(
+    "usage --price --calls exits 0 and prints a bill naming the call count",
+    billed.code === 0 && /bill at 18420 calls/.test(billed.stdout),
+    `${billed.code} :: ${billed.stdout.split("\n").filter((l) => /bill|total/.test(l)).join(" | ")}`,
+  );
+  check(
+    "the bill is the priced total × the count, computed from the JSON",
+    near(
+      billedJson.json?.pricing?.extrapolated_usd,
+      (noCalls.json?.pricing?.total_usd ?? 0) * 18420,
+      1e-12,
+    ) &&
+      (noCalls.json?.pricing?.total_usd ?? 0) > 0,
+    `${billedJson.json?.pricing?.extrapolated_usd} vs ${noCalls.json?.pricing?.total_usd} × 18420`,
+  );
+  check(
+    "the human bill prints that same figure, and the peak bill beside it in one line",
+    billed.stdout.includes(billedJson.json?.pricing?.extrapolated_usd?.toFixed(9) ?? "<none>") &&
+      billed.stdout.includes(
+        billedJson.json?.pricing?.extrapolated_peak_usd?.toFixed(9) ?? "<none>",
+      ) &&
+      /bill at 18420 calls {2}off-peak [\d.]+ USD · peak [\d.]+ USD/.test(billed.stdout),
+    billed.stdout.split("\n").find((l) => /bill at/.test(l)) ?? "no bill line",
+  );
+  check(
+    "the bill states the assumption it rests on instead of leaving it to be inferred",
+    /every call assumed to carry this capture's shape, cache-read share included/.test(
+      billed.stdout,
+    ),
+    billed.stdout.split("\n").filter((l) => /assumed/.test(l)).join(" | "),
+  );
+  check(
+    "the reproduce line carries --calls, so it reproduces the bill it sits under",
+    /reproduce {2}.*--calls 18420/.test(billed.stdout),
+    billed.stdout.split("\n").find((l) => /reproduce/.test(l)) ?? "no reproduce line",
+  );
+  // Negative control: without the flag there is no bill, so the checks above are grading the
+  // flag and not a line that prints unconditionally.
+  check(
+    "no --calls, no bill line (the check above can fail)",
+    !/bill at /.test(noCalls.stdout),
+    noCalls.stdout.split("\n").filter((l) => /bill at/.test(l)).join(" | "),
+  );
+  // The assumption is only meaningful for ONE captured shape: refuse rather than average.
+  const billMulti = run([
+    "usage",
+    path.join(UFIX, "cap-1.json"),
+    path.join(UFIX, "cap-2.json"),
+    "--price",
+    "--provider",
+    "deepseek",
+    "--calls",
+    "10",
+  ]);
+  check(
+    "usage --price --calls with two captures exits 2 instead of billing an averaged shape",
+    billMulti.code === 2 && /extrapolates one captured call/.test(billMulti.stderr),
+    `${billMulti.code} ${billMulti.stderr.trim()}`,
+  );
+
+  // 12c. The other flags `usage` cannot honour were accepted and silently ignored — the exact
+  // defect class the CLI names for --price ("a documented flag that does nothing"). Each is now
+  // refused by name; the control is the same command on `check`, where the flag still works.
+  const callsNoPrice = run(["usage", path.join(UFIX, "cap-3.json"), "--calls", "5"]);
+  check(
+    "usage --calls without --price exits 2, naming --price",
+    callsNoPrice.code === 2 && /--calls needs --price/.test(callsNoPrice.stderr),
+    `${callsNoPrice.code} ${callsNoPrice.stderr.trim()}`,
+  );
+  for (const [flag, value] of [
+    ["--baseline", path.join(tmpPriced, "never-written.json")],
+    ["--write-baseline", path.join(tmpPriced, "never-written.json")],
+    ["--fail-on-new-miss", null],
+    ["--max-miss-multiple", "2"],
+  ]) {
+    const args = ["usage", path.join(UFIX, "cap-3.json"), flag];
+    if (value !== null) args.push(value);
+    const refused = run(args);
+    check(
+      `usage refuses ${flag} by name instead of accepting it and doing nothing`,
+      refused.code === 2 &&
+        refused.stdout === "" &&
+        new RegExp(`${flag} is not valid on usage`).test(refused.stderr),
+      `${refused.code} ${refused.stderr.trim()} :: ${refused.stdout.slice(0, 60)}`,
+    );
+  }
+
   // 13. Ratio guard on `price` (withheld without both flags; printed with both flags; differing ratios).
   const guardedHuman = run(["price", "--tokens-prefix", "2000", "--tokens-total", "2437"]);
   check(

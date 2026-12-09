@@ -208,6 +208,21 @@ is labelled `reported (undefined by provider)`, because nothing in this reposito
 provider publishes that we hold) says whether `allowance` is the amount actually deducted or a quota.
 The `measured` word is scoped to "read from the payload" — it is never a claim about what you spent.
 
+Add `--calls N` and the priced total becomes a **bill** for N calls. Every class is priced here — output
+and reasoning included — so unlike `check`'s prefill figure this one is a whole-call number:
+
+```
+$ cacheproof usage test/provider-usage/cap-3.json --price --provider deepseek --calls 18420
+…
+bill at 18420 calls  off-peak 0.497008440 USD · peak 0.994016880 USD
+  = this capture's priced total × 18420 — every call assumed to carry this capture's shape, cache-read share included
+```
+
+The assumption is printed with the number rather than left to be inferred: one capture's token shape,
+multiplied. So `--calls` takes exactly one capture and refuses two (`exit 2`) instead of billing an
+average of shapes no single request has. `--json` carries `pricing.calls`, `pricing.extrapolated_usd`
+and `pricing.extrapolated_peak_usd`.
+
 On `cacheproof price`, the miss/hit multiple is withheld unless both `--provider` and `--model` are named explicitly, because the provider default is a convention rather than a measurement.
 
 ### Provider headers, and what the gateway does with them
@@ -470,11 +485,15 @@ class of bug survives in the first place.
 ## What it does not do (read this before trusting a number)
 
 - **It does not call a provider.** It compares two payloads you already captured. No keys, no network.
-- **Output tokens are not priced.** `check` and `diff` price the *prefill*: the same request with its
-  cache intact versus broken. Output tokens are identical in both branches, so they cancel — correct
-  for the miss multiple, which is the number this tool exists to produce. It does mean the `--calls`
-  line is a **prefill bill**, not a total bill: do not quote it as monthly spend. `rates.json` carries
-  `output_per_mtok` for every priced model so the figure is available; nothing reads it yet.
+- **Output tokens are not priced by `check` and `diff`.** Those two compare captured requests and price
+  the *prefill*: the same request with its cache intact versus broken. Output tokens are identical in
+  both branches, so they cancel — correct for the miss multiple, which is the number that pair exists
+  to produce. It does mean the `--calls` line there is a **prefill bill**: do not quote it as monthly
+  spend. For a whole-call figure use `cacheproof usage --price --calls N`, which prices output and
+  reasoning from a captured `usage` payload. Both flags are named `--calls` and they are not the same
+  number, which is why each output says which one it printed.
+- **A `usage --price --calls` bill repeats one capture.** It multiplies that capture's priced total;
+  it does not model a workload whose prompts, cache-read share or output length vary call to call.
 - **Rates carry fields the code does not use yet** — 12h and 1h cache-write rates, and DeepSeek's
   off-peak figures. They are recorded because the vendor publishes them and a table that drops what it
   cannot price is a table you cannot audit later. `test/run.js` fails if a rate field is read by
