@@ -79,21 +79,25 @@ The hit leg is untouched — a cache read bills at the read rate whatever the en
 ## Time-of-day rates: one basis per report
 
 DeepSeek halves its rates outside 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, and it decides
-that from the call's own timestamp. `check`, `diff` and `usage --price` therefore all read
-`created` and price **every** leg from the same column — prefill, cache write and the whole-call
-`bill at N calls` output leg — because a report that mixed peak and off-peak inside one number
-could not be read or checked against the other command.
+that from the call's own timestamp. `check` and `usage --price` therefore both read `created` and
+price **every** leg from the same column — prefill, cache write and the whole-call `bill at N calls`
+output leg — because a report that mixed peak and off-peak inside one number could not be read or
+checked against the other command. `diff` prints no price at all (offset, clean/no-clean and the
+changed paths only), so it states no basis.
 
 Which basis was used is printed, in words you can check against the capture:
 
 - `basis  off-peak: created 1796385600 = Fri 2026-12-04 12:00:00 UTC, outside 01:00-04:00 / 06:00-10:00 UTC Mon-Fri`
 - `basis  peak: created … inside 01:00-04:00 / 06:00-10:00 …` — the call was inside the window.
 - `basis  peak (no created timestamp in the payload)` — nothing timed the call, so the figure is
-  peak. An Anthropic row publishes no off-peak columns at all, so those reports carry no basis line.
+  peak. A row that publishes no off-peak columns at all (Anthropic) prints no line when the capture
+  has no `created` — there was no choice to announce; a capture that does carry one still prints
+  `basis  peak: created … , row has no off-peak rates`.
 - `price --tokens-*` reads no capture: always peak, and the line says so.
 
-`--json` always carries `basis: { basis, reason, from_created }` on `check`/`diff`, and a `basis`
-block on `price`, whether or not the human report prints it. A `created` that is not non-negative
+`--json` always carries `basis: { basis, reason, from_created }` on `check`, a `basis` block on
+`price`, and `pricing.basis` on `usage --price`, whether or not the human report prints the line.
+A `created` that is not non-negative
 epoch seconds is **exit 2** instead of being parsed into a guess, and a rate row that could only
 honour off-peak for some of its legs is refused rather than half-billed.
 

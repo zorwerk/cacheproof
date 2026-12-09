@@ -1,0 +1,14 @@
+{
+  "created": 1796385600,
+  "model": "deepseek-v4.1-flash",
+  "system": "You are a careful assistant.\nSession: 2026-12-09T09:00:00Z\nHouse rules: refunds within 5 business days; shipping free above $50; returns within 30 days with a receipt. Quote these terms verbatim when asked.",
+  "messages": [
+    { "role": "user", "content": "hello" }
+  ],
+  "usage": {
+    "prompt_tokens": 96,
+    "completion_tokens": 184,
+    "total_tokens": 280,
+    "prompt_tokens_details": { "cached_tokens": 88 }
+  }
+}

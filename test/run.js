@@ -1341,6 +1341,45 @@ section("the rate basis is decided once per run, from request B's created");
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 
+  // The card's rule is "from request B's `created`". Until now no fixture could tell B from
+  // A: offpeak-a.json and offpeak-b.json differ from the control, not from each other, so
+  // rewriting the call site to `selectRateBasis(a.created, …)` stayed green. These two pairs
+  // disagree on purpose — the basis must follow B even when A says the opposite — which is
+  // what makes the stated rule falsifiable.
+  const SPLIT_A = path.join(BILL, "split-a.json");    // A: peak
+  const SPLIT_B = path.join(BILL, "split-b.json");    // B: off-peak
+  const MIRROR_A = path.join(BILL, "mirror-a.json");  // A: off-peak
+  const MIRROR_B = path.join(BILL, "mirror-b.json");  // B: peak
+  const splitDoc = runJson(pairArgs(SPLIT_A, SPLIT_B)).json;
+  const splitHuman = run(pairArgs(SPLIT_A, SPLIT_B)).stdout;
+  const mirrorDoc = runJson(pairArgs(MIRROR_A, MIRROR_B)).json;
+  const mirrorHuman = run(pairArgs(MIRROR_A, MIRROR_B)).stdout;
+  check("A peak + B off-peak: the basis follows B, not A",
+    Boolean(splitDoc && splitDoc.basis) && splitDoc.basis.basis === "off-peak" &&
+      splitDoc.basis.from_created === 1796385600,
+    splitDoc && splitDoc.basis ? JSON.stringify(splitDoc.basis) : "no basis block");
+  check("and the prefill figure is the off-peak one, half the peak control",
+    Boolean(splitDoc && splitDoc.price && controlDoc && controlDoc.price) &&
+      Math.abs(splitDoc.price.miss_cost_usd - controlDoc.price.miss_cost_usd / 2) < 1e-12,
+    splitDoc && splitDoc.price && controlDoc && controlDoc.price
+      ? `${splitDoc.price.miss_cost_usd} vs control ${controlDoc.price.miss_cost_usd}`
+      : "missing price block");
+  check("A off-peak + B peak: the basis follows B the other way",
+    Boolean(mirrorDoc && mirrorDoc.basis) && mirrorDoc.basis.basis === "peak" &&
+      mirrorDoc.basis.from_created === 1796351400,
+    mirrorDoc && mirrorDoc.basis ? JSON.stringify(mirrorDoc.basis) : "no basis block");
+  check("and its prefill figure is the peak one, unmoved from the control",
+    Boolean(mirrorDoc && mirrorDoc.price && controlDoc && controlDoc.price) &&
+      Math.abs(mirrorDoc.price.miss_cost_usd - controlDoc.price.miss_cost_usd) < 1e-15,
+    mirrorDoc && mirrorDoc.price && controlDoc && controlDoc.price
+      ? `${mirrorDoc.price.miss_cost_usd} vs control ${controlDoc.price.miss_cost_usd}`
+      : "missing price block");
+  check("both human reports name B's own timestamp and direction",
+    /^basis  off-peak: created 1796385600 = /m.test(splitHuman) &&
+      /^basis  peak: created 1796351400 = .* inside /m.test(mirrorHuman),
+    `${splitHuman.split("\n").find((line) => line.startsWith("basis")) || "no line"} | ` +
+      `${mirrorHuman.split("\n").find((line) => line.startsWith("basis")) || "no line"}`);
+
   // `price --tokens-*` reads no capture, so it can never see a `created`: its basis is
   // peak and the report says WHY, so nobody reads its figure as a time-of-day price.
   const priceJson = runJson(["price", "--provider", "anthropic", "--model", "claude-sonnet-5-5",
