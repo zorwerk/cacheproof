@@ -13,6 +13,19 @@ All notable changes to `cacheproof` will be documented in this file.
   the average of two shapes is a figure about no capture.
 
 ### Fixed
+- **A flag is now accepted only by the commands that read it.** The parser knew every flag and
+  `--help` advertised each one once, but 41 advertised command/flag pairs (measured by the sweep
+  against the previous build) dropped what they were handed and exited 0 with output byte-identical
+  to the same run without the flag: `check --tokens-prefix 640`, `diff --calls 10`,
+  `diff --max-miss-multiple 5`, `price --baseline b.json`, `rules --json` and `gateway --calls 10`
+  are the shape of it. Those are the `usage --price --calls N` defect one command over, and silence
+  reads as arithmetic. A single
+  per-command table in `src/cli.ts` now decides, and any flag outside the command's row is exit 2
+  with the flag named on stderr together with the commands that do read it. `--port`/`--upstream`
+  are advertised in `--help` for the first time (the parser accepted them; the help never mentioned
+  them), `usage` refuses `--provider`/`--model`/`--rates` without `--price` instead of ignoring
+  them, and `test/run.js` asserts the help flag set equals the parser's accepted set and sweeps
+  every advertised flag across every command (change or named refusal — never a silent no-op).
 - **`check`/`diff` price a 1h cache write at the 1h rate — and say which rate they used.** The
   capture declares the lifetime (`cache_control.ttl`); the pricer reads it off request B and bills
   the write leg at `cache_write_1h_per_mtok` when it is `"1h"`. Before this, `cache_write_1h_per_mtok`

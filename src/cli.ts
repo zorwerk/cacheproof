@@ -87,6 +87,68 @@ const BOOLEAN_FLAGS = new Set(["--help", "--version", "--json", "--fail-on-new-m
 // JSON. Neither is detectable downstream, so the CLI refuses to run at all (stderr + exit 2).
 const KNOWN_FLAGS = new Set<string>([...VALUE_FLAGS, ...BOOLEAN_FLAGS]);
 
+/**
+ * Which commands actually READ which flag. The parser accepts any known flag anywhere and
+ * `--help` advertises each one once, so this table is what keeps the two surfaces honest — the
+ * third possibility, accepted and advertised and then ignored, is silent: `check --tokens-prefix
+ * 640` and `price --baseline b.json` both exited 0 with byte-identical output to the same run
+ * without the flag. That is the `usage --price --calls N` defect one command over, and silence
+ * reads as arithmetic, which is why it is worse than a missing flag.
+ *
+ * A command that is handed a flag outside its row refuses it by name (exit 2) instead of running.
+ */
+const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  check: [
+    "--provider",
+    "--model",
+    "--rates",
+    "--max-miss-multiple",
+    "--calls",
+    "--json",
+    "--baseline",
+    "--write-baseline",
+    "--fail-on-new-miss",
+  ],
+  // `diff` prints no price, so only the flags that decide WHAT is compared are read: --provider
+  // selects the cache mode (an Anthropic capture with no breakpoint cannot be compared at all,
+  // an implicit-prefix provider can), and --json selects the format.
+  diff: ["--provider", "--json"],
+  price: ["--provider", "--model", "--rates", "--calls", "--tokens-prefix", "--tokens-total", "--json"],
+  // `--provider`/`--model`/`--rates` are read only together with --price: an unpriced usage
+  // report is read out of the payload's own numbers, so a rate table changes nothing in it.
+  usage: ["--provider", "--model", "--rates", "--calls", "--price", "--json"],
+  rules: [],
+  gateway: ["--port", "--upstream", "--provider"],
+};
+
+/** The commands that read a flag — the "only valid on …" half of a refusal. */
+function ownersOf(flag: string): string[] {
+  return Object.keys(COMMAND_FLAGS).filter((command) => (COMMAND_FLAGS[command] as readonly string[]).includes(flag));
+}
+
+// Why the flag is out of place, for the refusals where "not this command" is not the whole story.
+const FLAG_REFUSAL_REASON: Record<string, string> = {
+  "--max-miss-multiple": "the gate applies to check's miss multiple",
+  "--baseline": "a baseline records check findings",
+  "--write-baseline": "a baseline records check findings",
+  "--fail-on-new-miss": "a baseline records check findings",
+  "--tokens-prefix": "token counts are a price input",
+  "--tokens-total": "token counts are a price input",
+  "--port": "only the gateway listens",
+  "--upstream": "only the gateway forwards",
+  "--price": "it prices a provider usage payload",
+  "--json": "this command prints prose, not a document",
+  "--calls": "it extrapolates a price, so the command must price",
+};
+
+/**
+ * The parser's accepted set, exported so `test/run.js` can prove it is the same set `--help`
+ * advertises. A flag can be in exactly one of the two and still look documented: parser-only
+ * (`--port` was, before this table — accepted on every command and read by one) or help-only
+ * (advertised, then refused as unknown).
+ */
+export const ACCEPTED_FLAGS: readonly string[] = Object.freeze([...KNOWN_FLAGS].sort());
+
 function parseArgs(argv: string[]): Parsed {
   const flags = new Map<string, string | true>();
   const positionals: string[] = [];
@@ -410,6 +472,8 @@ Usage
   cacheproof price --tokens-prefix N --tokens-total M --provider P --model M [options]
   cacheproof usage <response.json> [more.json ...] [--price --provider P] [--model M] [--rates F] [--json]
   cacheproof rules                               list all ${RULE_IDS.length} rule ids
+  cacheproof gateway [--port N] [--upstream URL] [--provider P]
+                                                 run the local caching proxy in front of a vendor API
 
 Options
   --provider anthropic|openai|deepseek   default anthropic (required for usage --price)
@@ -425,6 +489,14 @@ Options
   --baseline <file>                      compare this run against a recorded baseline
   --fail-on-new-miss                     with --baseline: exit 1 only for a finding the
                                          baseline has never seen, never for a known one
+  --port <n>                             gateway only: local port to listen on (default 8320)
+  --upstream <url>                       gateway only: base URL to forward to
+  --help, --version                      print this text / the version
+
+Every option above is read by the commands named beside it and nowhere else: a flag a command
+does not read is refused by name (exit 2), never accepted and then ignored — "check --tokens-prefix
+640" and "price --baseline b.json" exit 2 saying so, because identical output would read as an
+answer to the question the flag asked.
 
 On price, the miss/hit multiple is withheld unless both --provider and --model are given
 (the provider default is a convention, not a measurement). An unknown option is refused (exit 2)
@@ -458,6 +530,24 @@ function main(argv: string[]): number {
     process.stdout.write(`${VERSION}\n`);
     return 0;
   }
+
+  // Refuse, by name, any flag this command does not read — before the command prints anything.
+  // A rejection is loud and a silent no-op looks like arithmetic, so the flag the caller typed is
+  // the flag the message names, together with the commands that do read it.
+  const allowedFlags = COMMAND_FLAGS[parsed.command];
+  if (allowedFlags) {
+    for (const flag of parsed.flags.keys()) {
+      if (allowedFlags.includes(flag)) continue;
+      const owners = ownersOf(flag);
+      const where = owners.length > 0 ? `only valid on ${owners.join(", ")}` : "not valid on any command";
+      const why = FLAG_REFUSAL_REASON[flag];
+      process.stderr.write(
+        `cacheproof: ${flag} is ${where}, not ${parsed.command}${why ? ` — ${why}` : ""}\n`,
+      );
+      return 2;
+    }
+  }
+
   if (parsed.command === "rules") {
     process.stdout.write(explainRules());
     return 0;
@@ -497,14 +587,6 @@ function main(argv: string[]): number {
     return 2;
   }
   const json = parsed.flags.has("--json");
-  // A flag accepted and then ignored is a documented flag that does nothing: --price prices a
-  // provider usage payload, so on any other command it is an error, not a no-op.
-  if (parsed.flags.has("--price") && parsed.command !== "usage") {
-    process.stderr.write(
-      `cacheproof: --price is only valid on usage, not ${parsed.command ?? "(no command)"}\n`,
-    );
-    return 2;
-  }
   const modelFlag = parsed.flags.get("--model");
   const ratesFlag = parsed.flags.get("--rates");
   const gateFlag = parsed.flags.get("--max-miss-multiple");
@@ -633,20 +715,16 @@ function main(argv: string[]): number {
         process.stderr.write("cacheproof: usage needs at least one response JSON file\n");
         return 2;
       }
-      // A flag this command cannot honour is refused here, never accepted and then ignored —
-      // the same rule --price follows on every other command. Before this, `usage f.json
-      // --baseline b.json` exited 0 having read nothing, and `usage --price --calls N`
-      // printed no bill at all: the flag was advertised in --help and silently dropped.
-      const unhonouredOnUsage: Array<[string, string]> = [
-        ["--max-miss-multiple", "the gate applies to check's miss multiple; a usage report is not a verdict"],
-        ["--baseline", "a baseline records check findings"],
-        ["--write-baseline", "a baseline records check findings"],
-        ["--fail-on-new-miss", "a baseline records check findings"],
-      ];
-      for (const [flag, why] of unhonouredOnUsage) {
-        if (parsed.flags.has(flag)) {
-          process.stderr.write(`cacheproof: ${flag} is not valid on usage — ${why}\n`);
-          return 2;
+      // `--provider`, `--model` and `--rates` key the rate table, so on an unpriced report they are
+      // the same defect as `--calls` without `--price`: accepted, then read by nothing.
+      if (!parsed.flags.has("--price")) {
+        for (const flag of ["--provider", "--model", "--rates"]) {
+          if (parsed.flags.has(flag)) {
+            process.stderr.write(
+              `cacheproof: ${flag} needs --price on usage — an unpriced report is read from the payload, not keyed to a rate table\n`,
+            );
+            return 2;
+          }
         }
       }
       if (typeof callsFlag === "string" && !parsed.flags.has("--price")) {
@@ -735,7 +813,8 @@ function main(argv: string[]): number {
       return 2;
     }
 
-    // Baselines belong to `check`: `diff` has no gate to affect.
+    // Baselines belong to `check`: `diff` has no gate to affect, and the flag-table refusal above
+    // already names --baseline/--write-baseline/--fail-on-new-miss on every other command.
     const baselineFlag = parsed.flags.get("--baseline");
     const writeBaselineFlag = parsed.flags.get("--write-baseline");
     const failOnNewMiss = parsed.flags.has("--fail-on-new-miss");
@@ -746,10 +825,6 @@ function main(argv: string[]): number {
       process.stderr.write(
         "cacheproof: --baseline and --write-baseline do not combine; write one run, then gate against it\n",
       );
-      return 2;
-    }
-    if ((baselineFile !== undefined || writeBaselineFile !== undefined) && parsed.command !== "check") {
-      process.stderr.write(`cacheproof: --baseline is only valid on check, not ${parsed.command}\n`);
       return 2;
     }
     if (failOnNewMiss && baselineFile === undefined) {
