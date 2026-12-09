@@ -40,18 +40,28 @@ All notable changes to `cacheproof` will be documented in this file.
   bill) is refused rather than half-billed. Captures with no `created` — every existing transcript —
   price exactly as before.
 - **A flag is now accepted only by the commands that read it.** The parser knew every flag and
-  `--help` advertised each one once, but 41 advertised command/flag pairs (measured by the sweep
-  against the previous build) dropped what they were handed and exited 0 with output byte-identical
-  to the same run without the flag: `check --tokens-prefix 640`, `diff --calls 10`,
-  `diff --max-miss-multiple 5`, `price --baseline b.json`, `rules --json` and `gateway --calls 10`
-  are the shape of it. Those are the `usage --price --calls N` defect one command over, and silence
-  reads as arithmetic. A single
-  per-command table in `src/cli.ts` now decides, and any flag outside the command's row is exit 2
-  with the flag named on stderr together with the commands that do read it. `--port`/`--upstream`
-  are advertised in `--help` for the first time (the parser accepted them; the help never mentioned
-  them), `usage` refuses `--provider`/`--model`/`--rates` without `--price` instead of ignoring
-  them, and `test/run.js` asserts the help flag set equals the parser's accepted set and sweeps
-  every advertised flag across every command (change or named refusal — never a silent no-op).
+  `--help` advertised each one once, but 42 advertised command/flag pairs (measured by the sweep
+  against the previous build: 110 cells, `diff` 6 of them) dropped what they were handed and exited
+  0 with output byte-identical to the same run without the flag — 29 exited 0, 2 exited 1 because
+  that `check` pair is over its gate, and the 11 `gateway` cells were killed at the sweep's window,
+  so their silence is "the run was still up", not "the run agreed": `check --tokens-prefix 640`,
+  `diff --calls 10`, `diff --max-miss-multiple 5`, `price --baseline b.json`, `rules --json` and
+  `gateway --calls 10` are the shape of it. Those are the `usage --price --calls N` defect one
+  command over, and silence reads as arithmetic. A single per-command table in `src/cli.ts` now
+  decides, and any flag outside the command's row is exit 2 with the flag named on stderr together
+  with the commands that do read it. That includes the `help` and `version` COMMAND spellings: they
+  read no option, and used to print the bare document whatever they were handed (`cacheproof help
+  --json`, `cacheproof version --calls 5` exited 0); the `--help`/`--version` FLAG form still just
+  prints. `--port`/`--upstream` are advertised in `--help` for the first time (the parser accepted
+  them; the help never mentioned them), `usage` refuses `--provider`/`--model`/`--rates` without
+  `--price` instead of ignoring them, and the `--model` help line no longer claims a refusal that
+  does not happen — `usage --price` reads it to override the payload's reported model. `test/run.js`
+  asserts the help flag set equals the parser's accepted set and sweeps every advertised flag across
+  every command, `help`/`version` included (140 cells; change or named refusal — never a silent
+  no-op). Against the previous build that suite prints 66 silent cells: the 42 above plus 24 on
+  `help`/`version`. The gateway row derives its ports from the test process so two suites running in
+  this repo's worktrees cannot collide, and a baseline that never reaches the listening line is
+  reported as such instead of grading every cell "identical".
 - **`check`/`diff` price a 1h cache write at the 1h rate — and say which rate they used.** The
   capture declares the lifetime (`cache_control.ttl`); the pricer reads it off request B and bills
   the write leg at `cache_write_1h_per_mtok` when it is `"1h"`. Before this, `cache_write_1h_per_mtok`

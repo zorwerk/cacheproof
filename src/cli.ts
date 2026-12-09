@@ -122,6 +122,12 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   usage: ["--provider", "--model", "--rates", "--calls", "--price", "--json"],
   rules: [],
   gateway: ["--port", "--upstream", "--provider"],
+  // `help` and `version` are COMMANDS (the first positional), not flags: they read no option at
+  // all, so `cacheproof help --json` and `cacheproof version --calls 5` are refused by name rather
+  // than printing the bare document. An empty row is what makes the refusal loop reach them; the
+  // FLAG form (`--help`, `--version`) is handled before the loop and stays conventional.
+  help: [],
+  version: [],
 };
 
 /** The commands that read a flag — the "only valid on …" half of a refusal. */
@@ -545,7 +551,8 @@ Usage
 
 Options
   --provider anthropic|openai|deepseek   default anthropic (required for usage --price)
-  --model <name>                         default: the provider's default in rates.json (refused on usage --price)
+  --model <name>                         default: the provider's default in rates.json
+                                         (on usage --price it overrides the payload's reported model)
   --rates <file>                         replace the rate table (data, not code)
   --max-miss-multiple <n>                default 1.0; exit 1 when the miss multiple exceeds it
   --calls <n>                            also show the extrapolated PREFILL cost
@@ -590,11 +597,15 @@ function main(argv: string[]): number {
     return 2;
   }
 
-  if (parsed.flags.has("--help") || parsed.command === "help") {
+  // The FLAG form (`cacheproof --help`, `cacheproof check … --version`) is conventional: it prints
+  // the document and reads nothing else, so it is answered before the table. The COMMAND spellings
+  // `help` and `version` are commands like any other and are graded below — a row placed under this
+  // return could never fire, which is why the refusal loop sits ABOVE them.
+  if (parsed.flags.has("--help")) {
     process.stdout.write(`${HELP}\n`);
     return 0;
   }
-  if (parsed.flags.has("--version") || parsed.command === "version") {
+  if (parsed.flags.has("--version")) {
     process.stdout.write(`${VERSION}\n`);
     return 0;
   }
@@ -614,6 +625,17 @@ function main(argv: string[]): number {
       );
       return 2;
     }
+  }
+
+  // Reached only with no flags to refuse: the two command spellings print the same documents the
+  // flags do. They live BELOW the loop on purpose — `help --json` must be refused, not printed.
+  if (parsed.command === "help") {
+    process.stdout.write(`${HELP}\n`);
+    return 0;
+  }
+  if (parsed.command === "version") {
+    process.stdout.write(`${VERSION}\n`);
+    return 0;
   }
 
   if (parsed.command === "rules") {
