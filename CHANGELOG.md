@@ -5,6 +5,18 @@ All notable changes to `cacheproof` will be documented in this file.
 ## Unreleased
 
 ### Added
+- **`check --calls N` prints a whole-call `bill at N calls` beside the prefill figure.** One flag name
+  used to mean two different numbers: `usage --price --calls N` printed a bill including output, while
+  `check --calls N` printed prefill only. When **both** captures carry a `usage` completion count
+  (`usage.completion_tokens`, `usage.opencode.tokens.output` or `usage.output_tokens`), `check` now
+  prices the output leg at the resolved row's `output_per_mtok` and prints
+  `bill at N calls: … with the cache vs … without`, with one line saying how it relates to the prefill
+  figure (which is never replaced). The count is the capture's own — read from B, the request this run
+  prices, with a note when A disagrees — and output is never estimated from bytes. No captured count,
+  only one capture carrying it, a provider-reported miss, or a rate row with no `output_per_mtok`:
+  **no bill**, and one line names the missing evidence instead of billing zero. `--json` carries a
+  `bill` block beside `prefill` (`prefill` keeps its exact shape) and `bill_withheld` when there is
+  none.
 - **`usage --price --calls N` prints a whole-call bill.** Every token class is priced — output and
   reasoning included, which `check`'s prefill figure deliberately is not — so the line reads
   `bill at N calls` and the assumption under it is printed rather than inferred: one capture's shape,

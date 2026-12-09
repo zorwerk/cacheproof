@@ -36,8 +36,10 @@ import {
 } from "./ingest";
 import { PriceInput, RateError, computePrice, loadRates, resolveRate } from "./price";
 import {
+  BillScope,
   OMIT_LINE,
   ReportContext,
+  billScope,
   prefillLine,
   prefillScope,
   renderHuman,
@@ -420,6 +422,45 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
     notes.push("cached prefix is empty — nothing was cacheable in this request");
   }
 
+  // A whole-call bill needs three pieces of evidence, and a missing one is said
+  // out loud rather than filled in: BOTH captures' own completion counts, and a
+  // rate the row actually carries. `computePrice` prices the prefill legs from the
+  // peak columns, so the output leg is `output_per_mtok` — the same basis as the
+  // figure it sits beside, never a second basis inside one number.
+  let bill: BillScope | null = null;
+  let billWithheld: string | null = null;
+  if (options.calls > 1) {
+    const rateLabel = `rate row ${options.provider}/${resolved.model}`;
+    const outputRate = resolved.rate.output_per_mtok;
+    if (providerReportedMiss) {
+      billWithheld =
+        "the provider reported the miss, so the prefill legs here are not priced from these bytes — " +
+        "a bill would be half measured and half assumed";
+    } else if (!a.completion && !b.completion) {
+      billWithheld =
+        "neither capture carries a usage completion count (usage.completion_tokens), and output tokens " +
+        "are not estimated from bytes";
+    } else if (!a.completion || !b.completion) {
+      billWithheld =
+        `only capture ${a.completion ? "A" : "B"} reports a usage completion count, so billing one ` +
+        "capture's output as both would be an assumption";
+    } else if (typeof outputRate !== "number" || !Number.isFinite(outputRate)) {
+      billWithheld =
+        `${rateLabel} declares no output_per_mtok, so the ${b.completion.tokens} reported completion ` +
+        "tok/call have no rate to bill at";
+    } else {
+      // B is the request this run prices, so its completion is the one extrapolated;
+      // when A disagrees that is a finding, not a number to average.
+      bill = billScope(options.calls, price.hitCost, price.missCost, b.completion.tokens, b.completion.path, outputRate);
+      if (a.completion.tokens !== b.completion.tokens) {
+        notes.push(
+          `response A reported ${a.completion.tokens} completion tok and B ${b.completion.tokens}; ` +
+            "the bill prices B's, because B is the request whose bytes and prefix this run prices",
+        );
+      }
+    }
+  }
+
   const ctx: ReportContext = {
     version: VERSION,
     provider: options.provider,
@@ -441,6 +482,8 @@ function comparePair(fileA: string, payloadA: Json, fileB: string, payloadB: Jso
     price,
     maxMissMultiple: options.maxMissMultiple,
     calls: options.calls,
+    bill,
+    billWithheld,
     notes,
     clean: !broken,
     exitCode,

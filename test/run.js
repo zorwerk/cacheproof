@@ -1038,6 +1038,129 @@ section("the extrapolated figure names its scope");
     `${priceJson.prefill.hit_cost_usd} vs ${priceJson.hitCost * 100}`);
 }
 
+section("check --calls prices the output leg the capture reported");
+
+{
+  // The gap this closes: `check --calls N` printed a prefill figure while
+  // `usage --price --calls N` printed a whole-call bill — one flag name, two
+  // different numbers. When the captures carry their own completion counts, the
+  // bill is measurable, so it is printed BESIDE the prefill figure (never instead
+  // of it) and the one line of prose says how the two relate.
+  const RATES = JSON.parse(fs.readFileSync(path.join(ROOT, "rates", "rates.json"), "utf8"));
+  const outputRate = RATES.providers.deepseek.models["deepseek-flash"].output_per_mtok;
+  const BILL = path.join(ROOT, "test", "bill-fixtures");
+  const fixtureOutput = JSON.parse(fs.readFileSync(path.join(BILL, "b.json"), "utf8")).usage.completion_tokens;
+  const billArgs = ["check", path.join(BILL, "a.json"), path.join(BILL, "b.json"),
+    "--provider", "deepseek", "--model", "deepseek-flash"];
+
+  const human = run([...billArgs, "--calls", "1000"]);
+  check("the bill line is printed", /bill at 1000 calls/.test(human.stdout),
+    human.stdout.split("\n").find((l) => l.includes("bill at")) || "no line");
+  check("the prefill line is never replaced by it", /prefill cost at 1000 calls/.test(human.stdout),
+    human.stdout.split("\n").find((l) => l.includes("prefill")) || "no line");
+  check("one line says how the two figures relate",
+    /the prefill figure above is the cached-prefix number this pair exists to produce/.test(human.stdout),
+    human.stdout.split("\n").find((l) => l.includes("prefill figure above")) || "no line");
+  check("the bill names the count and the rate it used, with the path it read",
+    new RegExp(`${fixtureOutput} captured completion tok/call at ${outputRate} USD/Mtok \\(output_per_mtok, read from usage\\.completion_tokens\\)`).test(human.stdout),
+    human.stdout.split("\n").find((l) => l.includes("captured completion tok")) || "no line");
+  check("the omission line is not printed beside a bill",
+    !/output tokens are not included/.test(human.stdout), "omission printed anyway");
+  check("--calls 1 prints neither figure", !/bill at 1 calls|prefill cost at 1 calls/.test(run(billArgs).stdout),
+    "printed for one call");
+
+  const asJson = run([...billArgs, "--calls", "1000", "--json"]);
+  let doc = null;
+  try { doc = JSON.parse(asJson.stdout); } catch { doc = null; }
+  check("--json carries a bill block", doc && doc.bill && typeof doc.bill === "object",
+    doc && doc.bill ? String(doc.bill) : "absent");
+  check("the bill says output IS included", doc && doc.bill && doc.bill.includes_output_tokens === true,
+    doc && doc.bill ? String(doc.bill.includes_output_tokens) : "absent");
+  check("the prefill block keeps its exact shape and still says output is not included",
+    doc && doc.prefill && doc.prefill.includes_output_tokens === false &&
+      Object.keys(doc.prefill).sort().join(",") ===
+        ["calls", "hit_cost_usd", "includes_output_tokens", "miss_cost_usd", "scope"].sort().join(","),
+    doc && doc.prefill ? Object.keys(doc.prefill).join(",") : "absent");
+  // Recomputed from the JSON, not matched as a string: this is the arithmetic.
+  const expectedHit = doc ? (doc.price.hit_cost_usd + (fixtureOutput * outputRate) / 1e6) * 1000 : NaN;
+  const expectedMiss = doc ? (doc.price.miss_cost_usd + (fixtureOutput * outputRate) / 1e6) * 1000 : NaN;
+  check("bill hit arm = (prefill hit + captured output at the row's output rate) x calls",
+    Boolean(doc && doc.bill) && Math.abs(doc.bill.hit_cost_usd - expectedHit) < 1e-9,
+    doc && doc.bill ? `${doc.bill.hit_cost_usd} vs ${expectedHit}` : "no bill block");
+  check("bill miss arm = (prefill miss + captured output at the row's output rate) x calls",
+    Boolean(doc && doc.bill) && Math.abs(doc.bill.miss_cost_usd - expectedMiss) < 1e-9,
+    doc && doc.bill ? `${doc.bill.miss_cost_usd} vs ${expectedMiss}` : "no bill block");
+  check("the bill reports the captured count and where it came from",
+    Boolean(doc && doc.bill) && doc.bill.output_tokens_per_call === fixtureOutput && doc.bill.output_tokens_path === "usage.completion_tokens",
+    doc && doc.bill ? `${doc.bill.output_tokens_per_call} from ${doc.bill.output_tokens_path}` : "no bill block");
+
+  // Negative control: a pair with no captured completion prints NO bill, names the
+  // missing evidence, and keeps the omission line it had before this change.
+  const noUsage = run(["check", path.join(ROOT, "test", "baseline-fixtures", "a.json"),
+    path.join(ROOT, "test", "baseline-fixtures", "b.json"), "--model", "claude-sonnet-5-5", "--calls", "1000"]);
+  const noUsageJson = JSON.parse(run(["check", path.join(ROOT, "test", "baseline-fixtures", "a.json"),
+    path.join(ROOT, "test", "baseline-fixtures", "b.json"), "--model", "claude-sonnet-5-5", "--calls", "1000", "--json"]).stdout);
+  check("no captured completion: no bill line", !/bill at 1000 calls/.test(noUsage.stdout), "a bill was printed");
+  check("no captured completion: the JSON bill is null, not zero",
+    noUsageJson.bill === null, noUsageJson.bill === undefined ? "absent" : String(noUsageJson.bill));
+  check("no captured completion: the reason is named in one line",
+    /no bill: neither capture carries a usage completion count \(usage\.completion_tokens\), and output tokens are not estimated from bytes/.test(noUsage.stdout),
+    noUsage.stdout.split("\n").find((l) => l.includes("no bill")) || "no line");
+  check("no captured completion: the omission line still prints",
+    /output tokens are not included/.test(noUsage.stdout), "omission line gone");
+
+  // A rate row with no output column cannot price the leg: named, never zero.
+  const noRate = run(["check", path.join(BILL, "no-rate-a.json"), path.join(BILL, "no-rate-b.json"),
+    "--model", "claude-sonnet-5-5", "--calls", "1000"]);
+  check("a row with no output column prints no bill", !/bill at 1000 calls/.test(noRate.stdout), "a bill was printed");
+  check("and names the missing field with the count it could not price",
+    new RegExp(`no bill: rate row anthropic/claude-sonnet-5-5 declares no output_per_mtok, so the ${fixtureOutput} reported completion tok/call have no rate to bill at`).test(noRate.stdout),
+    noRate.stdout.split("\n").find((l) => l.includes("no bill")) || "no line");
+
+  // Reconcile with `usage --price --calls` on cap-3 shaped data (same numbers, no
+  // `created`: a request-shaped capture has no response timestamp, so both
+  // commands price at the peak columns and the output leg must be the SAME money).
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cacheproof-bill-"));
+  try {
+    const cap3 = JSON.parse(fs.readFileSync(path.join(ROOT, "test", "provider-usage", "cap-3.json"), "utf8"));
+    delete cap3.created;
+    delete cap3.usage.completion_tokens_details;
+    const capturePath = path.join(tmp, "capture.json");
+    fs.writeFileSync(capturePath, JSON.stringify(cap3));
+    const usageDoc = JSON.parse(run(["usage", capturePath, "--price", "--provider", "deepseek",
+      "--model", "deepseek-flash", "--calls", "10", "--json"]).stdout);
+    const request = {
+      model: "deepseek-v4.1-flash",
+      system: "You are a careful assistant. Reply OK.",
+      messages: [{ role: "user", content: "reply OK" }],
+      usage: {
+        prompt_tokens: cap3.usage.prompt_tokens,
+        completion_tokens: cap3.usage.completion_tokens,
+        total_tokens: cap3.usage.total_tokens,
+        prompt_tokens_details: { cached_tokens: cap3.usage.prompt_tokens_details.cached_tokens },
+      },
+    };
+    fs.writeFileSync(path.join(tmp, "a.json"), JSON.stringify(request));
+    fs.writeFileSync(path.join(tmp, "b.json"), JSON.stringify(request));
+    const checkDoc = JSON.parse(run(["check", path.join(tmp, "a.json"), path.join(tmp, "b.json"),
+      "--provider", "deepseek", "--model", "deepseek-flash", "--calls", "10", "--json"]).stdout);
+    const checkBill = checkDoc.bill;
+    const checkOutputPerCall = checkBill ? (checkBill.hit_cost_usd - checkDoc.prefill.hit_cost_usd) / checkBill.calls : NaN;
+    check("the check-derived bill and usage --price agree on the output component",
+      Number.isFinite(checkOutputPerCall) &&
+        Math.abs(checkOutputPerCall - usageDoc.pricing.classes.output.cost) < 1e-12,
+      `check ${checkOutputPerCall} vs usage ${usageDoc.pricing.classes.output.cost}`);
+    check("both read the same output rate field",
+      Boolean(checkBill) && checkBill.output_rate_field === usageDoc.pricing.rates_used.output.field &&
+        checkBill.output_rate_per_mtok === usageDoc.pricing.rates_used.output.per_mtok,
+      checkBill
+        ? `check ${checkBill.output_rate_field} ${checkBill.output_rate_per_mtok} vs usage ${usageDoc.pricing.rates_used.output.field} ${usageDoc.pricing.rates_used.output.per_mtok}`
+        : "no bill block");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 section("the money fields agree with each other");
 
 {

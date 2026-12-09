@@ -183,7 +183,8 @@ a client configured with `base_url = https://api.openai.com/v1` posting `/chat/c
 the prefix is not doubled.
 
 Options: `--provider anthropic|openai|deepseek` · `--model <name>` · `--rates <file>` ·
-`--max-miss-multiple <n>` (default 1.0) · `--calls <n>` (prefill cost only — see below) · `--price` · `--json` ·
+`--max-miss-multiple <n>` (default 1.0) · `--calls <n>` (prefill cost, plus a whole-call bill when both
+captures report a completion — see below) · `--price` · `--json` ·
 `--port <n>` · `--upstream <url>` ·
 `--baseline <file>` · `--write-baseline <file>` · `--fail-on-new-miss`.
 
@@ -513,13 +514,18 @@ class of bug survives in the first place.
 ## What it does not do (read this before trusting a number)
 
 - **It does not call a provider.** It compares two payloads you already captured. No keys, no network.
-- **Output tokens are not priced by `check` and `diff`.** Those two compare captured requests and price
-  the *prefill*: the same request with its cache intact versus broken. Output tokens are identical in
-  both branches, so they cancel — correct for the miss multiple, which is the number that pair exists
-  to produce. It does mean the `--calls` line there is a **prefill bill**: do not quote it as monthly
-  spend. For a whole-call figure use `cacheproof usage --price --calls N`, which prices output and
-  reasoning from a captured `usage` payload. Both flags are named `--calls` and they are not the same
-  number, which is why each output says which one it printed.
+- **Output tokens are priced by `check` only when the captures report them.** `check` and `diff`
+  compare captured requests and price the *prefill*: the same request with its cache intact versus
+  broken. Output tokens are identical in both branches, so they cancel — correct for the miss
+  multiple, which is the number that pair exists to produce. When **both** captures carry a `usage`
+  completion count, `--calls N` also prints `bill at N calls` beside the prefill figure: that bill is
+  the whole call, prefill plus the completion the provider counted, priced at the row's
+  `output_per_mtok`, and the line under it says exactly that. When either capture lacks the count, or
+  the row carries no output column, **no** bill is printed and one line names the missing evidence —
+  output tokens are never estimated from bytes. For a class-by-class bill use `cacheproof usage
+  --price --calls N`, which prices output and reasoning from a captured `usage` payload. Both flags
+  are named `--calls` and they are not the same number, which is why each output says which one it
+  printed.
 - **A `usage --price --calls` bill repeats one capture.** It multiplies that capture's priced total;
   it does not model a workload whose prompts, cache-read share or output length vary call to call.
 - **Rates carry one field the code does not price yet** — OpenAI's 12h cache-write column. It is
