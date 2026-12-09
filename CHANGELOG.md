@@ -2,6 +2,23 @@
 
 All notable changes to `cacheproof` will be documented in this file.
 
+## Unreleased
+
+### Added
+- **`usage --price --calls N` prints a whole-call bill.** Every token class is priced — output and
+  reasoning included, which `check`'s prefill figure deliberately is not — so the line reads
+  `bill at N calls` and the assumption under it is printed rather than inferred: one capture's shape,
+  multiplied. `--json` carries `pricing.calls`, `pricing.extrapolated_usd` and
+  `pricing.extrapolated_peak_usd`. It takes one capture and refuses two (exit 2), because a bill for
+  the average of two shapes is a figure about no capture.
+
+### Fixed
+- **`usage` now refuses the flags it never honoured.** `--calls` (without `--price`),
+  `--max-miss-multiple`, `--baseline`, `--write-baseline` and `--fail-on-new-miss` were accepted on
+  `usage` and silently ignored: `usage f.json --baseline b.json` exited 0 having read nothing, and
+  `usage --price --calls N` — advertised in `--help` — printed no figure at all. Each is now exit 2
+  with the flag named on stderr, the same rule `--price` already applied in the other direction.
+
 ## 0.3.5 — 2026-12-05
 <!-- ships: 43a16a1 -->
 
