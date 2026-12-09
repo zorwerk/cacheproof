@@ -25,6 +25,18 @@ All notable changes to `cacheproof` will be documented in this file.
   the average of two shapes is a figure about no capture.
 
 ### Fixed
+- **Every child-document parse in the suite fails by name instead of killing the run.** The same
+  one-line `COMMAND_FLAGS` omission that made `price --calls --json` a stack trace reached six more
+  `JSON.parse(<child stdout>)` sites — `check --calls --json` (bill section, and the cap-3
+  reconciliation inside its `try/finally`), `usage --price --calls --json` (cap-3 and off-peak
+  reconciliation), `price --json` (write block) and `usage Anthropic --json` (reasoning class) — plus
+  a seventh that dropping a flag found (`usage cap-3 --json`, whose `run(...)` sat on its own line)
+  and the three action-entry-point reads whose files the action script writes only on success. Each
+  runs its child once, parses under `try`, and fails a named pin printing `exit N · stdout … ·
+  stderr …`; every pin downstream of those documents reads them defensively (`no document`), so a
+  missing document is a red check, never a throw. Instrument only — no CLI output change, `src/`
+  untouched: 563 → 572 checks on the unmutated tree, and a build that used to end in a traceback
+  with zero FAIL lines now ends in `N checks — X passed, Y failed` with the pin named.
 - **The suite's `price --calls --json` pin fails as a named check, not a stack trace.** Dropping
   `--calls` from `price`'s `COMMAND_FLAGS` row — a one-line table omission — makes that child exit 2
   with empty stdout, and the unguarded `JSON.parse` then killed the whole run with

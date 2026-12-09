@@ -1122,11 +1122,20 @@ section("check --calls prices the output leg the capture reported");
   // missing evidence, and keeps the omission line it had before this change.
   const noUsage = run(["check", path.join(ROOT, "test", "baseline-fixtures", "a.json"),
     path.join(ROOT, "test", "baseline-fixtures", "b.json"), "--model", "claude-sonnet-5-5", "--calls", "1000"]);
-  const noUsageJson = JSON.parse(run(["check", path.join(ROOT, "test", "baseline-fixtures", "a.json"),
-    path.join(ROOT, "test", "baseline-fixtures", "b.json"), "--model", "claude-sonnet-5-5", "--calls", "1000", "--json"]).stdout);
+  // Guarded, for the reason stated once beside `price --calls --json` above: this child's flags
+  // come from `check`'s COMMAND_FLAGS row, so a one-line omission there leaves it exiting 2 with
+  // EMPTY stdout, and a bare parse would kill the whole run with `SyntaxError: Unexpected end of
+  // JSON input` (exit 1, zero FAIL lines, no "N checks" total) instead of failing this pin.
+  const noUsageRun = run(["check", path.join(ROOT, "test", "baseline-fixtures", "a.json"),
+    path.join(ROOT, "test", "baseline-fixtures", "b.json"), "--model", "claude-sonnet-5-5", "--calls", "1000", "--json"]);
+  let noUsageJson = null;
+  try { noUsageJson = JSON.parse(noUsageRun.stdout); } catch { noUsageJson = null; }
+  check("no captured completion: check --calls --json prints a JSON document", noUsageJson !== null,
+    `exit ${noUsageRun.code} · stdout ${excerpt(noUsageRun.stdout)} · stderr ${excerpt(noUsageRun.stderr)}`);
   check("no captured completion: no bill line", !/bill at 1000 calls/.test(noUsage.stdout), "a bill was printed");
   check("no captured completion: the JSON bill is null, not zero",
-    noUsageJson.bill === null, noUsageJson.bill === undefined ? "absent" : String(noUsageJson.bill));
+    Boolean(noUsageJson) && noUsageJson.bill === null,
+    noUsageJson ? (noUsageJson.bill === undefined ? "absent" : String(noUsageJson.bill)) : "no document");
   check("no captured completion: the reason is named in one line",
     /no bill: neither capture carries a usage completion count \(usage\.completion_tokens\), and output tokens are not estimated from bytes/.test(noUsage.stdout),
     noUsage.stdout.split("\n").find((l) => l.includes("no bill")) || "no line");
@@ -1151,8 +1160,12 @@ section("check --calls prices the output leg the capture reported");
     delete cap3.usage.completion_tokens_details;
     const capturePath = path.join(tmp, "capture.json");
     fs.writeFileSync(capturePath, JSON.stringify(cap3));
-    const usageDoc = JSON.parse(run(["usage", capturePath, "--price", "--provider", "deepseek",
-      "--model", "deepseek-flash", "--calls", "10", "--json"]).stdout);
+    const usageRun = run(["usage", capturePath, "--price", "--provider", "deepseek",
+      "--model", "deepseek-flash", "--calls", "10", "--json"]);
+    let usageDoc = null;
+    try { usageDoc = JSON.parse(usageRun.stdout); } catch { usageDoc = null; }
+    check("usage --price --calls --json prints a JSON document (cap-3 capture)", usageDoc !== null,
+      `exit ${usageRun.code} · stdout ${excerpt(usageRun.stdout)} · stderr ${excerpt(usageRun.stderr)}`);
     const request = {
       model: "deepseek-v4.1-flash",
       system: "You are a careful assistant. Reply OK.",
@@ -1166,20 +1179,28 @@ section("check --calls prices the output leg the capture reported");
     };
     fs.writeFileSync(path.join(tmp, "a.json"), JSON.stringify(request));
     fs.writeFileSync(path.join(tmp, "b.json"), JSON.stringify(request));
-    const checkDoc = JSON.parse(run(["check", path.join(tmp, "a.json"), path.join(tmp, "b.json"),
-      "--provider", "deepseek", "--model", "deepseek-flash", "--calls", "10", "--json"]).stdout);
-    const checkBill = checkDoc.bill;
-    const checkOutputPerCall = checkBill ? (checkBill.hit_cost_usd - checkDoc.prefill.hit_cost_usd) / checkBill.calls : NaN;
+    const checkRun = run(["check", path.join(tmp, "a.json"), path.join(tmp, "b.json"),
+      "--provider", "deepseek", "--model", "deepseek-flash", "--calls", "10", "--json"]);
+    let checkDoc = null;
+    try { checkDoc = JSON.parse(checkRun.stdout); } catch { checkDoc = null; }
+    check("check --calls --json prints a JSON document (cap-3 capture)", checkDoc !== null,
+      `exit ${checkRun.code} · stdout ${excerpt(checkRun.stdout)} · stderr ${excerpt(checkRun.stderr)}`);
+    const checkBill = checkDoc && checkDoc.bill ? checkDoc.bill : null;
+    const usageOutput = usageDoc && usageDoc.pricing && usageDoc.pricing.classes && usageDoc.pricing.classes.output
+      ? usageDoc.pricing.classes.output.cost : NaN;
+    const checkOutputPerCall = checkBill && checkDoc.prefill ? (checkBill.hit_cost_usd - checkDoc.prefill.hit_cost_usd) / checkBill.calls : NaN;
     check("the check-derived bill and usage --price agree on the output component",
-      Number.isFinite(checkOutputPerCall) &&
-        Math.abs(checkOutputPerCall - usageDoc.pricing.classes.output.cost) < 1e-12,
-      `check ${checkOutputPerCall} vs usage ${usageDoc.pricing.classes.output.cost}`);
+      Number.isFinite(checkOutputPerCall) && Number.isFinite(usageOutput) &&
+        Math.abs(checkOutputPerCall - usageOutput) < 1e-12,
+      `check ${checkOutputPerCall} vs usage ${Number.isFinite(usageOutput) ? usageOutput : "no document"}`);
+    const usageRate = usageDoc && usageDoc.pricing && usageDoc.pricing.rates_used && usageDoc.pricing.rates_used.output
+      ? usageDoc.pricing.rates_used.output : null;
     check("both read the same output rate field",
-      Boolean(checkBill) && checkBill.output_rate_field === usageDoc.pricing.rates_used.output.field &&
-        checkBill.output_rate_per_mtok === usageDoc.pricing.rates_used.output.per_mtok,
-      checkBill
-        ? `check ${checkBill.output_rate_field} ${checkBill.output_rate_per_mtok} vs usage ${usageDoc.pricing.rates_used.output.field} ${usageDoc.pricing.rates_used.output.per_mtok}`
-        : "no bill block");
+      Boolean(checkBill && usageRate) && checkBill.output_rate_field === usageRate.field &&
+        checkBill.output_rate_per_mtok === usageRate.per_mtok,
+      checkBill && usageRate
+        ? `check ${checkBill.output_rate_field} ${checkBill.output_rate_per_mtok} vs usage ${usageRate.field} ${usageRate.per_mtok}`
+        : "no document");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -1269,26 +1290,37 @@ section("the rate basis is decided once per run, from request B's created");
 
   // Reconcile against the command that already made this decision: the same capture,
   // priced by `usage --price`, must agree on the output component AND on the field.
-  const usageDoc = JSON.parse(run(["usage", OFF_B, "--price", "--provider", "deepseek",
-    "--model", "deepseek-flash", "--calls", "10", "--json"]).stdout);
+  const usageRun = run(["usage", OFF_B, "--price", "--provider", "deepseek",
+    "--model", "deepseek-flash", "--calls", "10", "--json"]);
+  let usageDoc = null;
+  try { usageDoc = JSON.parse(usageRun.stdout); } catch { usageDoc = null; }
+  check("usage --price --calls --json prints a JSON document (off-peak capture)", usageDoc !== null,
+    `exit ${usageRun.code} · stdout ${excerpt(usageRun.stdout)} · stderr ${excerpt(usageRun.stderr)}`);
   const checkDoc = runJson(["check", OFF_A, OFF_B, "--provider", "deepseek",
     "--model", "deepseek-flash", "--calls", "10"]).json;
   const checkPerCall = checkDoc && checkDoc.bill && checkDoc.prefill
     ? (checkDoc.bill.hit_cost_usd - checkDoc.prefill.hit_cost_usd) / checkDoc.bill.calls
     : NaN;
+  const usageOutput = usageDoc && usageDoc.pricing && usageDoc.pricing.classes && usageDoc.pricing.classes.output
+    ? usageDoc.pricing.classes.output.cost : NaN;
+  const usageRate = usageDoc && usageDoc.pricing && usageDoc.pricing.rates_used && usageDoc.pricing.rates_used.output
+    ? usageDoc.pricing.rates_used.output : null;
   check("usage --price and check agree on the output component of one off-peak capture",
-    Number.isFinite(checkPerCall) && Math.abs(checkPerCall - usageDoc.pricing.classes.output.cost) < 1e-12,
-    `check ${checkPerCall} vs usage ${usageDoc.pricing.classes.output.cost}`);
+    Number.isFinite(checkPerCall) && Number.isFinite(usageOutput) && Math.abs(checkPerCall - usageOutput) < 1e-12,
+    `check ${checkPerCall} vs usage ${Number.isFinite(usageOutput) ? usageOutput : "no document"}`);
   check("and read the number off the same column",
-    Boolean(checkDoc && checkDoc.bill) &&
-      checkDoc.bill.output_rate_field === usageDoc.pricing.rates_used.output.field &&
-      checkDoc.bill.output_rate_per_mtok === usageDoc.pricing.rates_used.output.per_mtok,
-    checkDoc && checkDoc.bill
-      ? `check ${checkDoc.bill.output_rate_field} ${checkDoc.bill.output_rate_per_mtok} vs usage ${usageDoc.pricing.rates_used.output.field} ${usageDoc.pricing.rates_used.output.per_mtok}`
-      : "no bill block");
+    Boolean(checkDoc && checkDoc.bill && usageRate) &&
+      checkDoc.bill.output_rate_field === usageRate.field &&
+      checkDoc.bill.output_rate_per_mtok === usageRate.per_mtok,
+    checkDoc && checkDoc.bill && usageRate
+      ? `check ${checkDoc.bill.output_rate_field} ${checkDoc.bill.output_rate_per_mtok} vs usage ${usageRate.field} ${usageRate.per_mtok}`
+      : "no document");
   check("and on the basis itself",
-    Boolean(checkDoc && checkDoc.basis) && usageDoc.pricing.basis === "off-peak" && checkDoc.basis.basis === "off-peak",
-    checkDoc && checkDoc.basis ? `check ${checkDoc.basis.basis} vs usage ${usageDoc.pricing.basis}` : "no basis block");
+    Boolean(checkDoc && checkDoc.basis && usageDoc && usageDoc.pricing) && usageDoc.pricing.basis === "off-peak" &&
+      checkDoc.basis.basis === "off-peak",
+    checkDoc && checkDoc.basis && usageDoc && usageDoc.pricing
+      ? `check ${checkDoc.basis.basis} vs usage ${usageDoc.pricing.basis}`
+      : "no document");
 
   // Third branch: a timestamp INSIDE the peak window keeps the peak columns and says
   // which window it fell in — "peak" because of the clock, not because nothing was read.
@@ -1647,13 +1679,17 @@ section("a 1h cache write is priced at the 1h rate (a 5m one is unchanged)");
   check("price states that its write rate is an assumption it cannot read",
     /write rate: 5m — 2\.5 USD\/Mtok \(no captured request, so no cache_control\.ttl to read/.test(priced.stdout),
     priced.stdout.split("\n").find((line) => line.startsWith("write rate:")) || "no write-rate line");
+  const priceWriteRun = run(["price", "--provider", "anthropic", "--model", "claude-sonnet-5-5",
+    "--tokens-prefix", "640", "--tokens-total", "695", "--json"]);
+  let priceWriteDoc = null;
+  try { priceWriteDoc = JSON.parse(priceWriteRun.stdout); } catch { priceWriteDoc = null; }
+  check("price --json prints a JSON document (write block)", priceWriteDoc !== null,
+    `exit ${priceWriteRun.code} · stdout ${excerpt(priceWriteRun.stdout)} · stderr ${excerpt(priceWriteRun.stderr)}`);
   check("price --json carries the same write block as check",
-    (() => {
-      const doc = JSON.parse(run(["price", "--provider", "anthropic", "--model", "claude-sonnet-5-5",
-        "--tokens-prefix", "640", "--tokens-total", "695", "--json"]).stdout);
-      return doc.write && Object.keys(doc.write).sort().join(",") ===
-        ["declared_at", "rate_field", "rate_per_mtok", "ttl", "ttl_source"].sort().join(",");
-    })(), "write block missing or shaped differently from check's");
+    Boolean(priceWriteDoc && priceWriteDoc.write) &&
+      Object.keys(priceWriteDoc.write).sort().join(",") ===
+        ["declared_at", "rate_field", "rate_per_mtok", "ttl", "ttl_source"].sort().join(","),
+    priceWriteDoc && priceWriteDoc.write ? Object.keys(priceWriteDoc.write).join(",") : "no document");
 
   // 9. The table's own claim, checked on every row that makes it: a 1h write is the
   // recorded multiplier over input. Read at the point of use in src/price.ts, and
@@ -2619,9 +2655,16 @@ section("action entry point");
   });
   check("action: update-baseline exits 0", record.status === 0, `exit ${record.status}`);
   check("action: update-baseline writes the file", fs.existsSync(baseline), "missing");
-  const recorded = JSON.parse(fs.readFileSync(baseline, "utf8"));
-  check("action: recorded baseline holds the finding", Object.keys(recorded.findings).length === 1,
-    String(Object.keys(recorded.findings).length));
+  // The child writes the baseline; if it refused (exit 2, e.g. a flag its COMMAND_FLAGS row no
+  // longer declares), there is no file and a bare read+parse kills the run with ENOENT instead of
+  // failing these pins. Same rule as the stdout parses: read under try, fail by name.
+  let recorded = null;
+  try { recorded = JSON.parse(fs.readFileSync(baseline, "utf8")); } catch { recorded = null; }
+  check("action: update-baseline leaves a readable baseline document", recorded !== null,
+    `exit ${record.status} · stdout ${excerpt(record.stdout)} · stderr ${excerpt(record.stderr)}`);
+  check("action: recorded baseline holds the finding",
+    Boolean(recorded && recorded.findings) && Object.keys(recorded.findings).length === 1,
+    recorded && recorded.findings ? String(Object.keys(recorded.findings).length) : "no document");
 
   // 3. Known finding: pass, and say so.
   const known = runAction({ CP_BEFORE: path.join(FIX, "a.json"), CP_AFTER: path.join(FIX, "a-later.json") });
@@ -2634,7 +2677,10 @@ section("action entry point");
   check("action: annotates the failure", /::error::/.test(fresh.stdout), fresh.stdout.trim());
 
   // 5. The report is written even when the gate fails — evidence survives the red.
-  const report = JSON.parse(fs.readFileSync(path.join(tmp, "report.json"), "utf8"));
+  let report = null;
+  try { report = JSON.parse(fs.readFileSync(path.join(tmp, "report.json"), "utf8")); } catch { report = null; }
+  check("action: the run leaves a readable report document", report !== null,
+    `exit ${fresh.status} · stdout ${excerpt(fresh.stdout)} · stderr ${excerpt(fresh.stderr)}`);
   check("action: report survives a failing run", report && report.baseline && report.baseline.status === "new",
     report && report.baseline ? report.baseline.status : "absent");
 
@@ -2697,8 +2743,12 @@ section("action entry point");
   });
   check("action: bad input exits 2", bad.status === 2, `exit ${bad.status}`);
   check("action: bad input (exit 2) emits ::error:: annotation", /::error::/.test(bad.stdout), bad.stdout.trim());
-  const badOutText = fs.readFileSync(badGhOut, "utf8");
-  check("action: exit 2 keeps status=error", /^status=error$/m.test(badOutText), badOutText.trim());
+  // The GITHUB_OUTPUT file is written by the action script; a script that bailed before the
+  // coverage block leaves no file. Read under try so the run fails these pins by name.
+  let badOutText = "";
+  try { badOutText = fs.readFileSync(badGhOut, "utf8"); } catch { badOutText = ""; }
+  check("action: exit 2 keeps status=error", /^status=error$/m.test(badOutText),
+    badOutText.trim() || `no GITHUB_OUTPUT document · exit ${bad.status} · stdout ${excerpt(bad.stdout)} · stderr ${excerpt(bad.stderr)}`);
 
   // 7. CP_COMMAND with quoted spaces (`node "/path with spaces/cli.js"`) and single executable with spaces both work.
   const spacedDir = path.join(tmp, "dir with spaces");
@@ -2851,10 +2901,15 @@ section("provider usage");
   // 5. --json output carries per-class { value, source_path, reported } and split.
   const cap3JsonRes = run(["usage", path.join(UFIX, "cap-3.json"), "--json"]);
   check("usage cap-3 --json exits 0", cap3JsonRes.code === 0, cap3JsonRes.stderr.trim());
-  const cap3Json = JSON.parse(cap3JsonRes.stdout);
+  // Guarded, same rule: from the 7th site of this class — found by dropping `--json` from
+  // `usage`'s COMMAND_FLAGS row, where this bare parse killed the run at exit 1 with no FAIL line.
+  let cap3Json = null;
+  try { cap3Json = JSON.parse(cap3JsonRes.stdout); } catch { cap3Json = null; }
+  check("usage cap-3 --json prints a JSON document", cap3Json !== null,
+    `exit ${cap3JsonRes.code} · stdout ${excerpt(cap3JsonRes.stdout)} · stderr ${excerpt(cap3JsonRes.stderr)}`);
   check(
     "usage cap-3 --json has all five classes with value/source_path/reported",
-    expectedOrder.every((k) => {
+    Boolean(cap3Json && cap3Json.classes) && expectedOrder.every((k) => {
       const c = cap3Json.classes && cap3Json.classes[k];
       return (
         c &&
@@ -2864,12 +2919,13 @@ section("provider usage");
         c.reported === true
       );
     }),
-    JSON.stringify(cap3Json.classes),
+    cap3Json && cap3Json.classes ? JSON.stringify(cap3Json.classes) : "no document",
   );
   check(
     "usage cap-3 --json input=89 and cache-read=2944",
-    cap3Json.classes.input.value === 89 && cap3Json.classes["cache-read"].value === 2944,
-    JSON.stringify(cap3Json.classes),
+    Boolean(cap3Json && cap3Json.classes && cap3Json.classes.input && cap3Json.classes["cache-read"]) &&
+      cap3Json.classes.input.value === 89 && cap3Json.classes["cache-read"].value === 2944,
+    cap3Json && cap3Json.classes ? JSON.stringify(cap3Json.classes) : "no document",
   );
 
   // 6. Refusal (exit 2, no partial stdout): missing usage + positive control.
@@ -2956,13 +3012,21 @@ section("provider usage");
       /^not reported: reasoning$/m.test(anthRes.stdout),
     anthRes.stdout,
   );
-  const anthJson = JSON.parse(run(["usage", anthropicFile, "--json"]).stdout);
+  const anthJsonRun = run(["usage", anthropicFile, "--json"]);
+  let anthJson = null;
+  try { anthJson = JSON.parse(anthJsonRun.stdout); } catch { anthJson = null; }
+  check(
+    "usage Anthropic --json prints a JSON document",
+    anthJson !== null,
+    `exit ${anthJsonRun.code} · stdout ${excerpt(anthJsonRun.stdout)} · stderr ${excerpt(anthJsonRun.stderr)}`,
+  );
+  const anthReasoning = anthJson && anthJson.classes ? anthJson.classes.reasoning : null;
   check(
     "usage Anthropic --json marks reasoning reported=false, value=null",
-    anthJson.classes.reasoning.reported === false &&
-      anthJson.classes.reasoning.value === null &&
-      anthJson.classes.reasoning.source_path === null,
-    JSON.stringify(anthJson.classes.reasoning),
+    Boolean(anthReasoning) && anthReasoning.reported === false &&
+      anthReasoning.value === null &&
+      anthReasoning.source_path === null,
+    anthReasoning ? JSON.stringify(anthReasoning) : "no document",
   );
 
   // Also check OpenAI unreported cache-write + reasoning prints "-" and lists both.
