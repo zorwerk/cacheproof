@@ -25,6 +25,18 @@ All notable changes to `cacheproof` will be documented in this file.
   the average of two shapes is a figure about no capture.
 
 ### Fixed
+- **The action's capability guard can no longer call a correct build "too old to gate".** The guard
+  decided `--help` support with `printf … | grep -q -- --baseline` under `set -o pipefail`; `grep -q`
+  returns at its first match and closes the read end, so the writer's EPIPE (status 141) becomes the
+  pipeline's status and inverts the test. Measured on the shipped 3 388-byte help text: **7 of 5 000**
+  guard executions under load took the "too old" branch on a build whose `--help` lists the flag (the
+  full suite went red on 1 of 4 sampled runs); with a `--help` larger than one pipe buffer the same
+  inversion is deterministic — 20 of 20. The decision is now the shell's own `case` match on the help
+  text: no pipeline, no external binary, nothing for `pipefail` to invert. The refusal now reports how
+  many bytes `--help` produced, so a short read reads as a read problem instead of a version fact, and
+  a `--help` that prints nothing (exit 0) is reported as a broken install rather than an old one. The
+  guard still refuses a build without `--baseline`, pinned from both directions with a hostile `grep`
+  on `PATH`. 572 → 579 checks.
 - **Every child-document parse in the suite fails by name instead of killing the run.** The same
   one-line `COMMAND_FLAGS` omission that made `price --calls --json` a stack trace reached six more
   `JSON.parse(<child stdout>)` sites — `check --calls --json` (bill section, and the cap-3
