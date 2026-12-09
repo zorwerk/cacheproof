@@ -62,8 +62,8 @@ That transcript is the real output of the command above, run against the two fil
 
 Anthropic bills a cache **write** by the lifetime of the entry it creates — 1.25× input for the
 5-minute default, 2× input for a 1-hour entry — so the number in `cacheproof`'s miss line depends
-on a field the capture declares, not on the provider's name. `check` and `diff` read
-`cache_control.ttl` off request B (the request a miss rewrites) and price the write leg to match:
+on a field the capture declares, not on the provider's name. `check` reads
+`cache_control.ttl` off request B (the request a miss rewrites) and prices the write leg to match:
 
 - `ttl: "1h"` on a row that carries `cache_write_1h_per_mtok` → that rate, and the report says which
   block declared it: `write rate: 1h — 4 USD/Mtok (cache_control.ttl "1h" declared at system[0])`.
@@ -408,7 +408,7 @@ x-cacheproof-latency-saved-ms: 13.9
 
 *Captured 2026-12-03 with `cacheproof gateway` in front of a local fixture upstream that answers with a real `usage` block (`prompt_tokens: 7284, completion_tokens: 412` → 7696), two identical T=0 requests, the second shown here. The upstream is a local fixture, not a paid vendor call: the header shapes are what matter and a real conversation's token counts would not be reproducible by a reader. Every number above came out of that run — none is illustrative.*
 
-**`x-cacheproof-tokens-saved` is the size of the response we did not re-fetch — it is not a cache saving.** It is `prompt_tokens + completion_tokens` of the upstream response, read from that response's own `usage` block when it was first fetched (hence `x-cacheproof-tokens-saved-basis: recorded-upstream-usage`). It tells you how much work the gateway spared you; it does **not** tell you how many of those tokens the provider would have billed at its cached rate, so it must not be read as money. For money, run `cacheproof check`/`diff` on the two payloads — that is where miss and hit cost are computed from the rate table.
+**`x-cacheproof-tokens-saved` is the size of the response we did not re-fetch — it is not a cache saving.** It is `prompt_tokens + completion_tokens` of the upstream response, read from that response's own `usage` block when it was first fetched (hence `x-cacheproof-tokens-saved-basis: recorded-upstream-usage`). It tells you how much work the gateway spared you; it does **not** tell you how many of those tokens the provider would have billed at its cached rate, so it must not be read as money. For money, run `cacheproof check` on the two payloads — that is where miss and hit cost are computed from the rate table.
 
 **`x-cacheproof-provider-cache` describes the upstream call as it was recorded, not the request in front of you.** `hit` means the provider reported cache reads on the call we stored, `miss` means it reported none, `unknown` means it returned no usage block at all. So a gateway `HIT` with `provider-cache: hit` means both caches worked; a gateway `MISS` with `provider-cache: hit` means the provider's cache worked and ours did not. The two are never summed — one is our saving and one is theirs.
 
@@ -542,8 +542,8 @@ class of bug survives in the first place.
 ## What it does not do (read this before trusting a number)
 
 - **It does not call a provider.** It compares two payloads you already captured. No keys, no network.
-- **Output tokens are priced by `check` only when the captures report them.** `check` and `diff`
-  compare captured requests and price the *prefill*: the same request with its cache intact versus
+- **Output tokens are priced by `check` only when the captures report them.** `check` compares the
+  two captured requests and prices the *prefill*: the same request with its cache intact versus
   broken. Output tokens are identical in both branches, so they cancel — correct for the miss
   multiple, which is the number that pair exists to produce. When **both** captures carry a `usage`
   completion count, `--calls N` also prints `bill at N calls` beside the prefill figure: that bill is

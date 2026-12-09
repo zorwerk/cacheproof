@@ -86,7 +86,7 @@ All notable changes to `cacheproof` will be documented in this file.
   while every total still passed — and every command × flag cell must be graded except the two
   `help --help` / `version --version` spellings, which print the same document either way; the
   comparison is an equality, so an exception that is no longer needed is red too.
-- **`check`/`diff` price a 1h cache write at the 1h rate — and say which rate they used.** The
+- **`check` prices a 1h cache write at the 1h rate — and says which rate it used.** The
   capture declares the lifetime (`cache_control.ttl`); the pricer reads it off request B and bills
   the write leg at `cache_write_1h_per_mtok` when it is `"1h"`. Before this, `cache_write_1h_per_mtok`
   was declared in the rate table and in the `ModelRate` type and read by **nothing**, so a capture

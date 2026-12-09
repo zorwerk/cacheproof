@@ -1209,7 +1209,7 @@ section("check --calls prices the output leg the capture reported");
 section("the rate basis is decided once per run, from request B's created");
 
 {
-  // The defect this section exists for: `check`/`diff` priced EVERY leg from the peak
+  // The defect this section exists for: `check` priced EVERY leg from the peak
   // columns (computePrice read input/cache_read/cache_write and nothing else), while
   // `usage --price` read the capture's `created` and switched the whole bill to the
   // `offpeak_*` columns. One captured exchange was 2x cheaper in one command than the
