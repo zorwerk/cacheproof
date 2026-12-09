@@ -1,0 +1,18 @@
+{
+  "model": "claude-sonnet-5-5",
+  "system": [
+    {
+      "type": "text",
+      "text": "You are a careful assistant.\nSession: 2026-12-09T09:00:00Z\nHouse rules: refunds within 5 business days; shipping free above $50; returns within 30 days with a receipt.",
+      "cache_control": { "type": "ephemeral" }
+    }
+  ],
+  "messages": [
+    { "role": "user", "content": "hello" }
+  ],
+  "usage": {
+    "input_tokens": 96,
+    "output_tokens": 184,
+    "cache_read_input_tokens": 88
+  }
+}

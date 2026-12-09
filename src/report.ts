@@ -45,6 +45,84 @@ export function prefillLine(calls: number, hitCost: number, missCost: number): s
 }
 
 /**
+ * The whole-call bill, when the capture reports its completion. `prefill` stays
+ * exactly what it was — a downstream consumer reads it — so this is a SECOND
+ * figure beside it, never a replacement: prefill is the cached-prefix number the
+ * pair exists to produce, and the bill is prefill plus the output the provider
+ * itself counted.
+ */
+export interface BillScope {
+  calls: number;
+  /** Prefill + the captured completion, per call, at each arm. */
+  hit_cost_usd: number;
+  miss_cost_usd: number;
+  output_tokens_per_call: number;
+  /** Where the count came from, e.g. `usage.completion_tokens`. */
+  output_tokens_path: string;
+  output_rate_per_mtok: number;
+  output_rate_field: "output_per_mtok";
+  includes_output_tokens: true;
+  scope: string;
+}
+
+export function billScope(
+  calls: number,
+  hitCost: number,
+  missCost: number,
+  outputTokensPerCall: number,
+  outputTokensPath: string,
+  outputRatePerMtok: number,
+): BillScope {
+  const outputCost = (outputTokensPerCall * outputRatePerMtok) / 1_000_000;
+  return {
+    calls,
+    hit_cost_usd: (hitCost + outputCost) * calls,
+    miss_cost_usd: (missCost + outputCost) * calls,
+    output_tokens_per_call: outputTokensPerCall,
+    output_tokens_path: outputTokensPath,
+    output_rate_per_mtok: outputRatePerMtok,
+    output_rate_field: "output_per_mtok",
+    includes_output_tokens: true,
+    scope:
+      "whole call — the prefill figure plus the provider-reported completion, " +
+      "priced at output_per_mtok; nothing here is estimated from bytes",
+  };
+}
+
+/** The bill figure, named as a bill. */
+export function billLine(bill: BillScope): string {
+  return (
+    `  bill at ${bill.calls} calls: ${formatUsd(bill.hit_cost_usd)} with the cache vs ` +
+    `${formatUsd(bill.miss_cost_usd)} without`
+  );
+}
+
+/** The one line that tells a reader how the two figures relate. */
+export function billRelationLine(bill: BillScope): string {
+  return (
+    `    the prefill figure above is the cached-prefix number this pair exists to produce; ` +
+    `this bill adds ${bill.output_tokens_per_call} captured completion tok/call at ` +
+    `${bill.output_rate_per_mtok} USD/Mtok (${bill.output_rate_field}, read from ${bill.output_tokens_path})`
+  );
+}
+
+/**
+ * The block under a --calls figure: the bill when the capture reports a
+ * completion, and otherwise the omission plus the reason THERE IS NO BILL — one
+ * line naming which evidence is missing. Silence here would read as "output is
+ * zero", which is the defect this whole class exists to stop.
+ */
+export function appendBill(lines: string[], ctx: ReportContext): void {
+  if (ctx.bill) {
+    lines.push(billLine(ctx.bill));
+    lines.push(billRelationLine(ctx.bill));
+    return;
+  }
+  lines.push(OMIT_LINE);
+  if (ctx.billWithheld) lines.push(`  no bill: ${ctx.billWithheld}`);
+}
+
+/**
  * Which cache-write rate the miss figure used, and why that one. The rate is an
  * input the capture either declares or does not: printing the choice turns the
  * assumption into a statement the reader can disagree with. `whenDefault` is the
@@ -95,6 +173,10 @@ export interface ReportContext {
   price: Price;
   maxMissMultiple: number;
   calls: number;
+  /** Whole-call bill for --calls N, when the capture reported its completion. */
+  bill: BillScope | null;
+  /** Why no bill is printed under --calls N; null when a bill is present or calls is 1. */
+  billWithheld: string | null;
   notes: string[];
   /** Present only when --baseline was given: this finding's standing. */
   baseline?: { file: string; status: "clean" | "known" | "new"; key: string | null };
@@ -196,7 +278,7 @@ export function renderHuman(ctx: ReportContext): string {
       // is missing — a figure that names its boundary is worth more than one that
       // quietly absorbs an assumption.
       lines.push(prefillLine(ctx.calls, p.hitCost, p.missCost));
-      lines.push(OMIT_LINE);
+      appendBill(lines, ctx);
     }
   } else if (providerMiss) {
     // The bytes are identical, so a hit/miss multiple computed from them is 1.00x
@@ -223,7 +305,7 @@ export function renderHuman(ctx: ReportContext): string {
           `${formatUsd(p.hitCost * ctx.calls)} ` +
           `(burning ${formatUsd((p.missCost - p.hitCost) * ctx.calls)})`,
       );
-      lines.push(OMIT_LINE);
+      appendBill(lines, ctx);
     }
   }
   // The write rate is a decision, not a detail: a 1h cache entry and a 5m one are
@@ -287,6 +369,12 @@ export function renderJson(ctx: ReportContext): string {
       },
       calls: ctx.calls,
       prefill: prefillScope(ctx.calls, ctx.price.hitCost, ctx.price.missCost),
+      // Beside `prefill`, never instead of it: one downstream consumer already
+      // reads that block, and the two figures answer different questions. `null`
+      // says no bill was printed — `bill_withheld` says why, so an absent bill is
+      // never read as an output count of zero.
+      bill: ctx.bill,
+      ...(ctx.billWithheld ? { bill_withheld: ctx.billWithheld } : {}),
       gate: { max_miss_multiple: ctx.maxMissMultiple, exit: ctx.exitCode },
       clean: ctx.clean,
       notes: ctx.notes,

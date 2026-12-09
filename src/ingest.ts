@@ -54,6 +54,13 @@ export interface CacheReadUsage {
   path: string;
 }
 
+export interface CompletionUsage {
+  /** Tokens the provider reported as generated (output) on this call. */
+  tokens: number;
+  /** Exact JSON path the number came from, e.g. `usage.completion_tokens`. */
+  path: string;
+}
+
 function readCount(value: Json | undefined): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }
@@ -81,12 +88,34 @@ export function providerCacheRead(raw: Json): CacheReadUsage | null {
   return null;
 }
 
+/**
+ * The provider's own completion count, when the captured line carries `usage`.
+ * Response-side evidence only: read, never hashed into the prompt region. Same
+ * three shapes `providerCacheRead` reads, so a capture that yields one yields the
+ * other. A missing count is null — never zero, and never estimated from bytes.
+ */
+export function providerCompletion(raw: Json): CompletionUsage | null {
+  if (!isRecord(raw) || !isRecord(raw.usage)) return null;
+  const usage = raw.usage;
+  const chat = readCount(usage.completion_tokens);
+  if (chat !== null) return { tokens: chat, path: "usage.completion_tokens" };
+  if (isRecord(usage.opencode) && isRecord(usage.opencode.tokens)) {
+    const opencode = readCount(usage.opencode.tokens.output);
+    if (opencode !== null) return { tokens: opencode, path: "usage.opencode.tokens.output" };
+  }
+  const messages = readCount(usage.output_tokens);
+  if (messages !== null) return { tokens: messages, path: "usage.output_tokens" };
+  return null;
+}
+
 export interface Ingested {
   raw: Json;
   /** `model` + `tools` + `system` + `messages` — the whole cached region, and nothing else. */
   prompt: PromptRegion;
   /** Provider-reported cache-read tokens, when the line carries `usage`; never hashed. */
   usage: CacheReadUsage | null;
+  /** Provider-reported completion tokens, when the line carries them; never hashed. */
+  completion: CompletionUsage | null;
   canonical: Canonical;
   /** Dotted paths of the blocks that make up the cached prefix, in wire order. */
   cachedPaths: string[];
@@ -230,6 +259,7 @@ export function ingest(raw: Json, provider: Provider, label: string): Ingested {
   const prompt = assertRequestShape(raw, label);
   const canonical = stableStringify(prompt);
   const usage = providerCacheRead(raw);
+  const completion = providerCompletion(raw);
   const record = prompt;
 
   if (provider === "anthropic") {
@@ -257,6 +287,7 @@ export function ingest(raw: Json, provider: Provider, label: string): Ingested {
       raw,
       prompt,
       usage,
+      completion,
       canonical,
       cachedPaths,
       cachedBytes,
@@ -272,6 +303,7 @@ export function ingest(raw: Json, provider: Provider, label: string): Ingested {
     raw,
     prompt,
     usage,
+    completion,
     canonical,
     cachedPaths: ["tools", "system", "messages"],
     cachedBytes: canonical.bytes.length,
