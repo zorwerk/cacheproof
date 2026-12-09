@@ -25,6 +25,13 @@ All notable changes to `cacheproof` will be documented in this file.
   the average of two shapes is a figure about no capture.
 
 ### Fixed
+- **The suite's `price --calls --json` pin fails as a named check, not a stack trace.** Dropping
+  `--calls` from `price`'s `COMMAND_FLAGS` row — a one-line table omission — makes that child exit 2
+  with empty stdout, and the unguarded `JSON.parse` then killed the whole run with
+  `SyntaxError: Unexpected end of JSON input`: exit 1, **zero** FAIL lines, no `N checks` total. Red,
+  but the operator got a traceback instead of the pin that broke. The parse is guarded now, a named
+  pin prints the exit code and a one-line stdout/stderr snippet, and the four pins that read the
+  document fail by name (`no document`) instead of throwing. Instrument only: no CLI output changes.
 - **`check` prices every leg on one rate basis, decided from the capture's `created`.** It
   used to read only the peak columns — `input_per_mtok`, `cache_read_per_mtok`,
   `cache_write_per_mtok` — while `usage --price` read the capture's timestamp and switched its whole

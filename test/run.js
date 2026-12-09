@@ -91,6 +91,16 @@ function near(actual, expected, tolerance) {
   return Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance;
 }
 
+/**
+ * One line of a child's output, for a failure detail. A pin that fails because a child printed
+ * nothing has to say so in its own line: a stack trace is not a receipt, a quoted snippet is.
+ */
+function excerpt(text) {
+  const flat = String(text === undefined || text === null ? "" : text).replace(/\s+/g, " ").trim();
+  if (!flat) return "(empty)";
+  return flat.length > 160 ? `${flat.slice(0, 160)}…` : flat;
+}
+
 // ---------------------------------------------------------------- fixtures
 section("fixtures");
 const cases = fs
@@ -1024,18 +1034,32 @@ section("the extrapolated figure names its scope");
   check("price without --calls prints no extrapolation", !/prefill cost at/.test(pricePlain.stdout),
     pricePlain.stdout.split("\n").find((l) => l.includes("prefill")) || "none");
 
-  const priceJson = JSON.parse(run([...priceArgs, "--calls", "100", "--json"]).stdout);
-  check("price --json carries the prefill block", priceJson.prefill && priceJson.prefill.calls === 100,
-    priceJson.prefill ? String(priceJson.prefill.calls) : "absent");
-  check("price --json says output is not included", priceJson.prefill && priceJson.prefill.includes_output_tokens === false,
-    priceJson.prefill ? String(priceJson.prefill.includes_output_tokens) : "absent");
+  // A one-line table omission — `--calls` dropped from price's COMMAND_FLAGS row — leaves this child
+  // exiting 2 with EMPTY stdout, because the command now refuses a flag it no longer declares.
+  // Unguarded, `JSON.parse` threw and the WHOLE suite died with
+  // `SyntaxError: Unexpected end of JSON input`: exit 1, zero FAIL lines, no "N checks" total. Red,
+  // but the operator got a stack trace instead of the pin that failed. So the parse is guarded and
+  // the failure is a named check carrying what the child actually said; the pins below read
+  // `priceJson` defensively so a missing document fails them by name instead of throwing.
+  const priceJsonRun = run([...priceArgs, "--calls", "100", "--json"]);
+  let priceJson = null;
+  try { priceJson = JSON.parse(priceJsonRun.stdout); } catch { priceJson = null; }
+  check("price --calls --json prints a JSON document", priceJson !== null,
+    `exit ${priceJsonRun.code} · stdout ${excerpt(priceJsonRun.stdout)} · stderr ${excerpt(priceJsonRun.stderr)}`);
+  check("price --json carries the prefill block",
+    Boolean(priceJson && priceJson.prefill) && priceJson.prefill.calls === 100,
+    priceJson && priceJson.prefill ? String(priceJson.prefill.calls) : "no document");
+  check("price --json says output is not included",
+    Boolean(priceJson && priceJson.prefill) && priceJson.prefill.includes_output_tokens === false,
+    priceJson && priceJson.prefill ? String(priceJson.prefill.includes_output_tokens) : "no document");
   check("price and check agree on the scoped vocabulary",
-    priceJson.prefill && Object.keys(priceJson.prefill).sort().join(",") ===
+    Boolean(priceJson && priceJson.prefill) && Object.keys(priceJson.prefill).sort().join(",") ===
       ["calls", "hit_cost_usd", "includes_output_tokens", "miss_cost_usd", "scope"].sort().join(","),
-    priceJson.prefill ? Object.keys(priceJson.prefill).join(",") : "absent");
+    priceJson && priceJson.prefill ? Object.keys(priceJson.prefill).join(",") : "no document");
   check("price --json arithmetic ties the block to the per-call cost",
-    Math.abs(priceJson.prefill.hit_cost_usd - priceJson.hitCost * 100) < 1e-9,
-    `${priceJson.prefill.hit_cost_usd} vs ${priceJson.hitCost * 100}`);
+    Boolean(priceJson && priceJson.prefill && Number.isFinite(priceJson.hitCost)) &&
+      Math.abs(priceJson.prefill.hit_cost_usd - priceJson.hitCost * 100) < 1e-9,
+    priceJson && priceJson.prefill ? `${priceJson.prefill.hit_cost_usd} vs ${priceJson.hitCost * 100}` : "no document");
 }
 
 section("check --calls prices the output leg the capture reported");
