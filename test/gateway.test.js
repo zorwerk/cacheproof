@@ -402,9 +402,11 @@ describe("Cacheproof Gateway v0.2 Test Suite", () => {
       // the host's speed. Host noise is additive and a few ms wide, so it perturbs a 50 ms
       // comparison by a few percent — the first version of this test compared a bare
       // loopback HIT against a bare loopback MISS, where that same additive noise pushed a
-      // healthy cache to 0.86 at load ~10 and failed it. Measured with this fixture: 0.02
-      // idle, 0.045–0.067 at load ~12 on 4 cores. The assertion survives host noise up to
-      // roughly 30 ms per round trip — about 35x the idle cost, 10x what that load produced
+      // healthy cache to 0.86 at load ~10 and failed it. Measured with this fixture on this
+      // host: 0.02 idle, 0.07–0.08 with 4 busy cores (load1 14–22), 0.01 with the process's
+      // own core starved to load1 ~21 — the same starvation that killed the old assertion at
+      // "Response took 93.05ms" while the cache was answering HIT. The assertion survives host
+      // noise up to roughly 30 ms per round trip — about 35x the idle cost, 10x what that load
       // — and the diagnostic printed on every run carries load1 and the p90s, so a failure
       // above that line can be read as the host being starved rather than as a verdict
       // about the cache.
