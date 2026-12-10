@@ -13,12 +13,15 @@ All notable changes to `cacheproof` will be documented in this file.
   which is read — an Anthropic capture with no breakpoint is refused under `--provider anthropic` and
   compared under `--provider deepseek` — but invisible on the fixture pair the matrix uses), **57
   refused by name on stderr** and **38 that changed the run**; the audit prints **16 flags in the
-  parser, 16 read, 0 declared-but-unread, 101 command × flag pairs refused at run time**. The
-  `51 of 96` figure this replaces was measured at `88ce6a6`, before a flag a command does not read was
-  refused at all: most of those pairs now exit 2 with the flag named, so the two numbers count
-  different things and the old one is not carried forward. Both scripts read the tables out of
-  `src/cli.ts` — `COMMAND_FLAGS` included — and cross-check them against what the built CLI exports
-  (`ACCEPTED_FLAGS`, `COMMANDS`), so neither can grade a copy of the table. Run
+  parser, 16 read, 0 declared-but-unread**, and **85 of the 101 command × flag pairs outside their
+  command's row refused by name at run time** — measured by running each pair rather than inferred
+  from the table, because the other 16 (`--help`, `--version`) are answered before the refusal loop
+  and exit 0. The `51 of 96` figure this replaces was measured at `88ce6a6`, before a flag a command
+  does not read was refused at all: most of those pairs now exit 2 with the flag named, so the two
+  numbers count different things and the old one is not carried forward. Both scripts read their
+  tables out of `src/cli.ts` and refuse to run — exit 1 — if that parse is not the set the built CLI
+  exports (`ACCEPTED_FLAGS`, and `COMMANDS` for the commands each drives); the audit additionally
+  parses `COMMAND_FLAGS` to grade each flag against the commands that honour it. Run
   `npm run build && node scripts/flags-silent-matrix.js .` and `node scripts/flags-audit.js`.
 - **`check --calls N` prints a whole-call `bill at N calls` beside the prefill figure.** One flag name
   used to mean two different numbers: `usage --price --calls N` printed a bill including output, while

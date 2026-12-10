@@ -104,6 +104,34 @@ const bases = {
   rules: ["rules"],
 };
 
+// The matrix is worthless if it grades a copy of the tables. The flag axis is parsed out of
+// `src/cli.ts` and the command axis is the literal above, so both are checked against the build the
+// matrix spawns: with `src` ahead of `dist` every unknown-option rejection would otherwise be
+// reported as "changed the output, so the flag is read there", with exit 0 and no warning. A parse
+// that drifts from the build is a hard error, not a note.
+const cliModule = require(cli);
+const required = (name, value) => {
+  if (value === undefined) throw new Error(`${cli} does not export ${name} — rebuild ${target}`);
+  return value;
+};
+const buildFlags = [...required("ACCEPTED_FLAGS", cliModule.ACCEPTED_FLAGS)].sort();
+const buildCommands = [...required("COMMANDS", cliModule.COMMANDS)];
+const drift = [];
+if (buildFlags.join(" ") !== declared.join(" ")) {
+  drift.push(`flags: src ${declared.join(" ")} | build ${buildFlags.join(" ")}`);
+}
+const missingCommands = Object.keys(bases).filter((command) => !buildCommands.includes(command));
+if (missingCommands.length > 0) {
+  drift.push(
+    `commands: the matrix drives ${missingCommands.join(", ")}, which the build's COMMANDS does not declare (${buildCommands.join(", ")})`,
+  );
+}
+if (drift.length > 0) {
+  console.error(`the parsed tables are not the build's tables — refusing to measure a copy (rebuild ${target})`);
+  for (const line of drift) console.error(`  ${line}`);
+  process.exit(1);
+}
+
 const timeout = Number(process.env.MATRIX_TIMEOUT_MS || 4000);
 function run(args) {
   const result = spawnSync(process.execPath, [cli, ...args], {
@@ -137,7 +165,7 @@ const instrumentFailures = [];
 const argvFor = (pair, base) => (pair.flag in probe ? [...base, `${pair.flag}=${probe[pair.flag]}`] : [...base, pair.flag]);
 const label = (pair) => `${pair.command} ${pair.flag}`;
 
-async function main() {
+async function measure() {
   for (const pair of pairs) {
     // A gateway pair is measured on the same port in both runs, so the startup line is comparable and
     // a real bind failure shows up as a failure rather than as two identical errors.
@@ -177,9 +205,11 @@ async function main() {
   }
 
   const identicalTotal = dropped.length + identicalNonZero.length;
-  const head = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: target, encoding: "utf8" }).stdout.trim();
+  const headResult = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: target, encoding: "utf8" });
+  const head = headResult.status === 0 ? headResult.stdout.trim() : "";
   console.log(`${declared.length} declared flags (${valueFlags.length} value, ${booleanFlags.length} boolean) × ${Object.keys(bases).length} commands = ${pairs.length} pairs`);
-  console.log(`measured against ${target} at ${head}`);
+  // A blank SHA used to print as "at " and read as provenance. Say what it is instead.
+  console.log(`measured against ${target} at ${head || "(no git HEAD — not a checkout)"}`);
   console.log("");
   console.log(`${identicalTotal} of the ${pairs.length} pairs produced byte-identical output with the flag and without it (stdout, stderr and exit code all equal).`);
   console.log("");
@@ -203,6 +233,21 @@ async function main() {
     console.log("");
     console.log(`  INSTRUMENT FAILURE — no startup line after 3 ports, ${instrumentFailures.length} pair(s): ${instrumentFailures.map(label).join(", ")}`);
     process.exitCode = 3;
+  }
+}
+
+async function main() {
+  try {
+    await measure();
+  } finally {
+    // The probes live in the temp dir; one file per run left behind is litter, not a receipt.
+    for (const file of [probeRates, baselineFile]) {
+      try {
+        fs.unlinkSync(file);
+      } catch {
+        // already gone
+      }
+    }
   }
 }
 
