@@ -23,20 +23,23 @@ const { createGatewayServer } = require("../dist/gateway/proxy");
 // ---------------------------------------------------------------------------
 // The instrument behind "a HIT costs a fraction of a MISS".
 //
-// Why a ratio and not a millisecond budget: this test file used to time ONE loopback
-// round trip and assert `elapsed < 20`. That is an absolute wall-clock number, so on a
+// Why a ratio rather than one loopback timing: this test file used to time ONE loopback
+// round trip and assert `elapsed < 20`. That is a bare absolute wall-clock number, so on a
 // loaded host it fires on a perfectly healthy cache — the suite was telling the truth
 // about the machine, not about the cache. A bigger number is the same defect with a
 // bigger number, so the claim is relative instead: the same run measures a MISS (the
-// work a HIT must skip) and compares the two medians.
+// work a HIT must skip) and compares the two medians. Relative is not unitless: the ratio
+// is still a millisecond ceiling, and the assertion site does that arithmetic (0.4 against
+// this fixture's 50 ms is a 33.33 ms ceiling on a HIT) rather than letting a ratio read as
+// a way of not having a budget.
 //
 // Why the mock upstream answers after a fixed delay: a bare loopback HIT/MISS ratio was
 // tried first and it is NOT load-proof — every per-request stall is additive, so at load
 // ~10 on 4 cores both series inflated toward each other and a healthy cache measured 0.86
-// (it must have gone red). Giving the uncached path a fixed 50 ms cost fixes that: the
-// signal the assertion grades is the fixture's own round trip, which the host cannot move,
-// and host noise stays a few ms of perturbation on top of it. 50 ms is conservative — a
-// real LLM upstream answers in hundreds of ms — so the fixture makes the test harder to
+// (it must have gone red). Giving the uncached path a fixed 50 ms cost fixes that: the MISS
+// pays a charge the HIT must skip, so a few ms of additive host noise perturbs a 50 ms
+// comparison by a few percent instead of being the whole measurement. 50 ms is conservative
+// — a real LLM upstream answers in hundreds of ms — so the fixture makes the test harder to
 // pass than production does, never easier.
 //
 // Pairs are taken HIT immediately followed by MISS, interleaved on purpose: whatever the
@@ -385,10 +388,10 @@ describe("Cacheproof Gateway v0.2 Test Suite", () => {
       // WHAT THIS MEASURES — and what it deliberately does not.
       //
       // This test used to time ONE loopback round trip and assert `elapsed < 20`. That is
-      // an absolute wall-clock budget, so on a loaded host it fires on a perfectly healthy
+      // a bare absolute wall-clock budget, so on a loaded host it fires on a perfectly healthy
       // cache: the failure was true about the machine and wrong about the code. Raising 20
-      // to 200 would be the same defect with a bigger number, and so would any other
-      // absolute millisecond figure.
+      // to 200 would be the same defect with a bigger number, and so would any other figure
+      // picked in advance instead of measured beside a baseline in the same run.
       //
       // What is asserted now is RELATIVE, against a baseline measured in this same process,
       // in this same window: 25 HIT samples and 25 MISS samples, alternated one-for-one
@@ -398,18 +401,31 @@ describe("Cacheproof Gateway v0.2 Test Suite", () => {
       // and not max: one stalled request in 25 must not be the verdict, and one lucky
       // request must not be either.
       //
-      // WHY IT IS LOAD-PROOF: the quantity being graded is the fixture's own 50 ms hop, not
-      // the host's speed. Host noise is additive and a few ms wide, so it perturbs a 50 ms
-      // comparison by a few percent — the first version of this test compared a bare
-      // loopback HIT against a bare loopback MISS, where that same additive noise pushed a
-      // healthy cache to 0.86 at load ~10 and failed it. Measured with this fixture on this
-      // host: 0.02 idle, 0.07–0.08 with 4 busy cores (load1 14–22), 0.01 with the process's
-      // own core starved to load1 ~21 — the same starvation that killed the old assertion at
-      // "Response took 93.05ms" while the cache was answering HIT. The assertion survives host
-      // noise up to roughly 30 ms per round trip — about 35x the idle cost, 10x what that load
-      // — and the diagnostic printed on every run carries load1 and the p90s, so a failure
-      // above that line can be read as the host being starved rather than as a verdict
-      // about the cache.
+      // WHAT THE RATIO IS EQUIVALENT TO IN MILLISECONDS. The MISS pays this fixture's fixed
+      // 50 ms hop and the HIT must skip it, so write the HIT's cost as H and let the MISS
+      // cost H + 50 — true when the hop is the only difference between the two paths. Then
+      //
+      //     median(HIT) <= 0.4 * median(MISS)   becomes   H <= 0.4 * (H + 50)
+      //
+      // i.e. 0.6 H <= 20, i.e. H <= 33.33 ms. So this is not a ratio instead of a millisecond
+      // budget: it IS an absolute ceiling on a HIT, written as 0.4 of the run's own MISS.
+      // Iris measured both sides of that line by adding a uniform delay to every request:
+      // +30 ms on both paths still passes at 0.38, +45 ms fails at 0.47, and the crossover is
+      // the 33.33 ms the algebra gives — HIT 33.33 against MISS 83.33, which is 0.4 again.
+      // The ceiling is not one fixed number, it tracks the MISS: at the fixture's floor
+      // (MISS ~50, HIT ~1) 0.4 of it is only 20 ms — the same number the old `elapsed < 20`
+      // asserted — and where the MISS stretches under load the ceiling moves up with it (one
+      // run on this host: HIT 1.58 ms, MISS 76.98 ms, ratio 0.02, so ceiling 30.79 ms).
+      //
+      // THE 50 ms IS A setTimeout SLEEP inside the mock upstream, on 127.0.0.1 — not a real
+      // network hop, and not a measurement of the host. It is the right shape anyway, because
+      // the graded quantity is exactly the cost a HIT must skip: a fixed, hop-sized charge
+      // added to the MISS path and to nothing else. That is what makes the comparison survive
+      // load — measured with this fixture on this host: 0.02 idle, 0.07–0.08 with 4 busy
+      // cores (load1 14–22), 0.01 with the process's own core starved to load1 ~21, the same
+      // starvation that killed the old assertion at "Response took 93.05ms" while the cache
+      // was answering HIT. Host noise is additive and a few ms wide, so it perturbs a 50 ms
+      // comparison by a few percent instead of being the whole measurement.
       //
       // WHY A BROKEN CACHE STILL GOES RED: a cache that bypasses, or that does the upstream
       // work before serving what it already has, makes the HIT series pay the same 50 ms the
@@ -417,11 +433,14 @@ describe("Cacheproof Gateway v0.2 Test Suite", () => {
       // the card. 0.4 is not a budget chosen to stop a red: it is the midpoint between a
       // working cache (<=0.07 measured) and a broken one (~1.0), with room on both sides.
       //
-      // WHAT IT DOES NOT ASSERT: no latency SLO, no absolute millisecond figure, no p99 or
-      // tail target, no throughput claim. A HIT that is uniformly slower because the whole
-      // process is starved still passes — by design, because that is the host, and a HIT
-      // that is a few ms slower than it could be is not a cache defect. Nothing here says
-      // the gateway is fast; it says a HIT does not pay for the upstream's answer.
+      // WHAT IT DOES NOT COVER, stated without flattering the test. A uniform slowdown of
+      // process and fixture together: the ratio compares two series from one host in one
+      // window, so if everything gets slower by the same factor the medians move together and
+      // a HIT that is proportionally no worse than a MISS still passes. Nor does it name an
+      // absolute target: 33.33 ms is what the approved 0.4 and this fixture's 50 ms arithmetic
+      // to, not a figure anyone chose, and an SLO would have to be named and asserted on its
+      // own. There is no p99 or tail target and no throughput claim. What it says is one
+      // thing: a HIT does not pay for the upstream's answer.
       const measurement = await measureHitAgainstMiss(HIT_MISS_ITERATIONS, UPSTREAM_DELAY_MS);
 
       assert.strictEqual(measurement.statuses[0], "warm:MISS", "the first request must populate the cache (MISS)");
