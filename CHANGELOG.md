@@ -43,6 +43,25 @@ All notable changes to `cacheproof` will be documented in this file.
   the average of two shapes is a figure about no capture.
 
 ### Fixed
+- **A gateway-suite failure is a named check now, not an uncaught throw that ends the run.** `test/run.js`
+  spawned the gateway child with a bare `execFileSync`: when that child exited non-zero the throw escaped
+  the runner, and the suite exited **1 with no `cacheproof N checks` line and no `FAIL` line** — reproduced
+  on this tree today (`Error: Command failed: … test/gateway.test.js`, 0 totals, 22 lines of stack) by
+  zeroing the child's own assertion threshold. The child's cause was available the whole time
+  (`AssertionError [ERR_ASSERTION]: … ratio 0.02 (max 0)`) and was thrown away with the process. Both
+  spawned children — the gateway suite and the EPIPE probe — are now wrapped, and a non-zero child becomes
+  **one named failure carrying its own cause**: `FAIL gateway v0.2 :: gateway test suite exited 1 —
+  AssertionError [ERR_ASSERTION]: …` with the child's `tests/pass/fail` counts and output tail, after which
+  the run continues and prints totals (`cacheproof 580 checks — 579 passed, 1 failed`). Not retried with
+  backoff, deliberately: a retry re-runs a child that already failed for a reason, and a genuine gateway
+  regression would flip green on the second attempt. The runner also installs an
+  `uncaughtException`/`unhandledRejection` handler that prints the totals collected so far plus one named
+  `FAIL suite crashed at section <x>` and the stack, so no future unguarded throw can produce a red that
+  names no rule and counts no checks. **Green totals are unchanged at 581 checks** — no check was added:
+  the passing path still runs its two gateway checks, while a run that loses the child counts 580 because
+  those two are replaced by the one named failure. In the same edit, the gateway check's message prints
+  the number the child actually ships — `all 21 unit & integration tests`, read from the child's own
+  `tests <n>` line — instead of the stale `all 9`.
 - **The action's capability guard can no longer call a correct build "too old to gate".** The guard
   decided `--help` support with `printf … | grep -q -- --baseline` under `set -o pipefail`; `grep -q`
   returns at its first match and closes the read end, so the writer's EPIPE (status 141) becomes the

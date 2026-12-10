@@ -60,6 +60,91 @@ function skip(name, reason, options) {
   }
 }
 
+/**
+ * The suite's totals, rendered from the counters.
+ *
+ * Shared by the normal exit and by the crash handler below, because a red line without a
+ * totals line is unreadable: it says something broke and refuses to say how much of the
+ * suite ran, which check found it, or whether the run was even the suite the operator
+ * intended. Every path out of this file goes through here.
+ */
+function renderTotals() {
+  const total = pass + skips.length + failures.length;
+  const skipNote = skips.length > 0 ? `, ${skips.length} skipped` : "";
+  const lines = [`\ncacheproof ${total} checks — ${pass} passed${skipNote}, ${failures.length} failed\n`];
+  for (const entry of skips) lines.push(`  SKIP ${entry}`);
+  for (const failure of failures) lines.push(`  FAIL ${failure}`);
+  return `${lines.join("\n")}\n`;
+}
+
+let crashReported = false;
+
+/**
+ * A crash is not a verdict, and a red with no totals is not a report.
+ *
+ * Any throw that escapes the runner — an unguarded execFileSync, a rejected promise — used
+ * to reach Node's default handler, which prints a stack trace and exits 1 with NO totals
+ * line and NO FAIL line. That is what t_033ffb63 measured: `node test/run.js` exited 1 after
+ * a loaded-child assertion, and the only evidence left was a `Command failed` stack. The
+ * operator could not tell a broken suite from a broken machine, or which of 581 checks it
+ * died before.
+ *
+ * The two children that throw this way are caught where they are spawned (below). This is
+ * the belt-and-braces layer: whatever else slips through prints the totals collected so far
+ * plus ONE named failure that says where the suite died, then exits 1. `fs.writeSync` because
+ * the report has to survive `process.exit` on a piped stdout.
+ */
+function reportCrash(kind, error) {
+  if (crashReported) return; // a throwing handler must not loop on itself
+  crashReported = true;
+  const stack = error && error.stack ? String(error.stack) : String(error);
+  failures.push(`suite crashed at section ${group || "(before the first section)"} — ${kind}: ${stack.split("\n")[0]}`);
+  const report = `${renderTotals()}\n${stack}\n`;
+  try {
+    fs.writeSync(1, report);
+  } catch {
+    console.log(report);
+  }
+  process.exit(1);
+}
+
+process.on("uncaughtException", (error) => reportCrash("uncaughtException", error));
+process.on("unhandledRejection", (reason) => reportCrash("unhandledRejection", reason));
+
+/**
+ * A child process that exits non-zero is a verdict about the child, not a reason to stop
+ * reporting. These helpers read the child's own words so a caught throw is named with the
+ * cause the child measured rather than a paraphrase of "command failed".
+ */
+function childCounts(output) {
+  const text = String(output || "");
+  const at = (label) => {
+    // node:test prints `ℹ tests 21` (spec) or `# tests 21` (tap); both are counted here.
+    const match = new RegExp(`(?:^|\\n)[^\\S\\n]*(?:ℹ|#)?\\s*${label} (\\d+)`).exec(text);
+    return match ? Number(match[1]) : null;
+  };
+  return { tests: at("tests"), pass: at("pass"), fail: at("fail") };
+}
+
+function firstCauseLine(output) {
+  const lines = String(output || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const named = lines.find((line) => /(AssertionError|Error)( \[[A-Z_]+\])?:/.test(line));
+  const picked = named || lines.find((line) => /^✖/.test(line)) || lines[lines.length - 1];
+  if (!picked) return "the child printed nothing";
+  return picked.length > 300 ? `${picked.slice(0, 297)}…` : picked;
+}
+
+function childTail(output, limit) {
+  const lines = String(output || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.slice(-(limit || 8)).join(" | ").slice(0, 900);
+}
+
 function run(args) {
   try {
     const stdout = execFileSync(process.execPath, [CLI, ...args], {
@@ -3708,12 +3793,44 @@ section("provider usage pricing");
 }
 
 section("gateway v0.2");
-const gatewayTest = execFileSync(process.execPath, [path.join(ROOT, "test", "gateway.test.js")], {
-  encoding: "utf8",
-  stdio: ["ignore", "pipe", "pipe"],
-});
-check("gateway test suite passes (all 9 unit & integration tests)", !/✖ failing/.test(gatewayTest));
-check("gateway test suite reports 0 fails", /fail 0/.test(gatewayTest));
+// The gateway suite is a CHILD process, and this section reports its verdict. It used to be a
+// bare execFileSync: a child that exited non-zero threw HERE, the throw left the runner before
+// any total existed, and the suite went red with no `cacheproof N checks` line and no FAIL line
+// (t_033ffb63: a loaded host pushed the child's own timing assertion to 26.12 ms).
+//
+// Not retried, deliberately. A retry re-runs a child that already failed for a reason, and a
+// genuine gateway regression would flip green on the second attempt — the failure has to be
+// named once, carrying the child's own cause.
+let gatewayTest = "";
+let gatewayChildError = null;
+try {
+  gatewayTest = execFileSync(process.execPath, [path.join(ROOT, "test", "gateway.test.js")], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+} catch (error) {
+  gatewayChildError = error;
+  gatewayTest = `${error.stdout || ""}${error.stderr || ""}`;
+}
+
+if (gatewayChildError) {
+  const status = typeof gatewayChildError.status === "number" ? gatewayChildError.status : "no exit status";
+  const counts = childCounts(gatewayTest);
+  check(
+    `gateway test suite exited ${status} — ${firstCauseLine(gatewayTest)}`,
+    false,
+    `child: tests ${counts.tests === null ? "?" : counts.tests}, pass ${counts.pass === null ? "?" : counts.pass}, fail ${counts.fail === null ? "?" : counts.fail} · ${childTail(gatewayTest)}`,
+  );
+} else {
+  const counts = childCounts(gatewayTest);
+  const shipped = counts.tests === null ? "every" : `all ${counts.tests}`;
+  check(
+    `gateway test suite passes (${shipped} unit & integration tests)`,
+    !/✖ failing/.test(gatewayTest),
+    childTail(gatewayTest),
+  );
+  check("gateway test suite reports 0 fails", /fail 0/.test(gatewayTest), childTail(gatewayTest));
+}
 
 // CLI gateway command execution test: invoking with invalid port exits 2 with diagnostic
 let gwBadPort = null;
@@ -4008,30 +4125,55 @@ child.stderr.on("data", (chunk) => { err += chunk; });
 child.stdout.destroy();
 child.on("close", (code) => { process.stdout.write(JSON.stringify({ code: code, err: err })); });
 `;
-const epipeOut = execFileSync(process.execPath, ["-e", epipeProbe], {
-  encoding: "utf8",
-  env: { ...process.env, CP_CLI: CLI },
-});
-const epipe = JSON.parse(epipeOut);
-check(
-  "a prematurely closed stdout exits 0",
-  epipe.code === 0,
-  `rc ${epipe.code} · stderr ${JSON.stringify(String(epipe.err).slice(0, 200))}`,
-);
-check(
-  "a prematurely closed stdout writes nothing to stderr",
-  String(epipe.err) === "",
-  JSON.stringify(String(epipe.err).slice(0, 200)),
-);
+// Same shape as the gateway child above: the probe is spawned here, so a spawn failure or a
+// probe that dies without printing its JSON must become a named failure rather than a throw
+// that leaves the runner before the totals.
+let epipeProbeOut = "";
+let epipeProbeError = null;
+try {
+  epipeProbeOut = execFileSync(process.execPath, ["-e", epipeProbe], {
+    encoding: "utf8",
+    env: { ...process.env, CP_CLI: CLI },
+  });
+} catch (error) {
+  epipeProbeError = error;
+  epipeProbeOut = `${error.stdout || ""}${error.stderr || ""}`;
+}
+
+let epipe = null;
+if (!epipeProbeError) {
+  try {
+    epipe = JSON.parse(epipeProbeOut);
+  } catch {
+    epipe = null;
+  }
+}
+
+if (epipeProbeError || !epipe) {
+  const status = epipeProbeError && typeof epipeProbeError.status === "number" ? epipeProbeError.status : "no exit status";
+  check(
+    `the EPIPE probe ran and reported — probe exited ${status}, ${epipe ? "reported" : "printed no JSON"}: ${firstCauseLine(epipeProbeOut)}`,
+    false,
+    childTail(epipeProbeOut),
+  );
+} else {
+  check(
+    "a prematurely closed stdout exits 0",
+    epipe.code === 0,
+    `rc ${epipe.code} · stderr ${JSON.stringify(String(epipe.err).slice(0, 200))}`,
+  );
+  check(
+    "a prematurely closed stdout writes nothing to stderr",
+    String(epipe.err) === "",
+    JSON.stringify(String(epipe.err).slice(0, 200)),
+  );
+}
 
 // ----------------------------------------------------------------------------
 fs.rmSync(tmp, { recursive: true, force: true });
 
-const total = pass + skips.length + failures.length;
-const skipNote = skips.length > 0 ? `, ${skips.length} skipped` : "";
-console.log(`\ncacheproof ${total} checks — ${pass} passed${skipNote}, ${failures.length} failed\n`);
-for (const entry of skips) console.log(`  SKIP ${entry}`);
+// Every path out of this file prints through renderTotals(), so a red always carries a count.
+console.log(renderTotals());
 if (failures.length > 0) {
-  for (const failure of failures) console.log(`  FAIL ${failure}`);
   process.exitCode = 1;
 }
